@@ -1,6 +1,12 @@
 mod audit_chain;
 mod ingress;
+#[cfg(all(target_os = "linux", target_pointer_width = "64"))]
 mod gateway;
+#[cfg(not(all(target_os = "linux", target_pointer_width = "64")))]
+mod gateway {
+    pub fn may_forward() -> bool { true }
+    pub fn tag(_: &mut serde_json::Value) {}
+}
 mod instance;
 mod confinement;
 mod live_origin;
@@ -1964,7 +1970,11 @@ fn health_report(cfg: &Config) -> Value {
     let healthy = observe_only(&checks);
     json!({
         "contract": HEALTH_CONTRACT,
-        "capabilities": ["gateway_observation_v1"],
+        "capabilities": if cfg!(all(target_os = "linux", target_pointer_width = "64")) {
+            &["gateway_observation_v1"][..]
+        } else {
+            &[][..]
+        },
         "capture_service": {
             "schema_version": "azazel-edge-core/capture-service/v1",
             "lock_file": "core-instance.lock", "lock_scope": "release-state-directory",
@@ -2023,6 +2033,7 @@ fn capture_origin_once<R: std::io::Read, W: Write>(reader: R, mut writer: W) -> 
     writer.write_all(&output).map_err(|_| "origin write".into())
 }
 
+#[cfg(all(target_os = "linux", target_pointer_width = "64"))]
 fn run_gateway_core(mut cfg: Config) -> std::io::Result<()> {
     use std::os::unix::fs::FileExt;
 
@@ -2077,6 +2088,9 @@ fn run_gateway_core(mut cfg: Config) -> std::io::Result<()> {
             );
         }
     };
+    if !drain_ai_forward(ai_forwarder(&cfg.ai_socket_path), SHUTDOWN_FORWARD_WAIT) {
+        eprintln!("gateway Core forwarder did not finish within the shutdown bound");
+    }
     if !undelivered::stop(SHUTDOWN_FORWARD_WAIT) {
         eprintln!("gateway Core undelivered accounting did not close cleanly");
     }
@@ -2091,11 +2105,14 @@ fn main() {
         Err(error) => { eprintln!("{}", error); std::process::exit(3); }
     };
     if origin_args.iter().skip(1).any(|arg| arg == "--gateway-source" || arg == "--gateway-core") {
+        #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
         let result = match origin_args.as_slice() {
             [_, mode] if mode == "--gateway-source" => gateway::run_source(),
             [_, mode] if mode == "--gateway-core" => run_gateway_core(load_config()),
             _ => Err(std::io::Error::other("unexpected gateway arguments")),
         };
+        #[cfg(not(all(target_os = "linux", target_pointer_width = "64")))]
+        let result: std::io::Result<()> = Err(std::io::Error::other("gateway operation requires 64-bit Linux"));
         if let Err(error) = result {
             eprintln!("gateway operation refused or withdrawn: {error}");
             std::process::exit(2);
