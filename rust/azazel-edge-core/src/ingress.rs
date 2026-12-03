@@ -336,6 +336,7 @@ pub struct IngressReader {
     pub limits: IngressLimits,
     last_len: u64,
     inode: Option<(u64, u64)>,
+    bound_source: bool,
     /// Inside a line longer than `max_line_bytes`: skip to its newline.
     skipping: bool,
     tokens: f64,
@@ -366,6 +367,7 @@ impl IngressReader {
             limits,
             last_len: offset,
             inode: None,
+            bound_source: false,
             skipping: false,
             tokens: limits.non_alert_burst as f64,
             last_refill: None,
@@ -380,6 +382,12 @@ impl IngressReader {
             finite:None,
             cost:None,
         }
+    }
+
+    pub fn bind_source(&mut self, metadata: &fs::Metadata, partial: bool) {
+        self.inode = Some((metadata.dev(), metadata.ino()));
+        self.bound_source = true;
+        self.skipping = partial;
     }
 
     pub fn enable_finite(&mut self, session:&str, metadata:Option<&fs::Metadata>) {
@@ -446,7 +454,14 @@ impl IngressReader {
         let mut possible=0u64;
         if let Some(f)=self.finite.as_mut() {f.tail=None;}
         self.refill(now);
-        let file = match File::open(path) {
+        let opened = if self.bound_source {
+            OpenOptions::new().read(true)
+                .custom_flags(crate::release::O_NOFOLLOW | 0o4000)
+                .open(path)
+        } else {
+            File::open(path)
+        };
+        let file = match opened {
             Ok(f) => f,
             Err(_) => {
                 report.stop = Some(PollStop::NoFile);
@@ -466,6 +481,13 @@ impl IngressReader {
         };
         let len = meta.len();
         let id = (meta.dev(), meta.ino());
+        if self.bound_source
+            && (self.inode != Some(id) || len < self.last_len || !meta.is_file() || meta.nlink() != 1)
+        {
+            report.stop = Some(PollStop::NoFile);
+            self.cost_end(0, cost_start);
+            return report;
+        }
         // Measurement provenance cannot initialize or change the legacy reader's rotation state.
         if let Some(f)=self.finite.as_mut() {
             if f.identity.is_some_and(|initial|initial!=id) {f.invalidate("identity_changed");}
@@ -887,6 +909,29 @@ mod tests {
             });
         }
         seen
+    }
+
+    #[test]
+    fn bound_source_skips_backlog_and_rejects_truncation_or_replacement() {
+        let path = temp_path("bound-source");
+        write_lines(&path, &[line("alert", 1)]);
+        write_bytes(&path, br#"{"old":"partial"#);
+        let metadata = fs::metadata(&path).unwrap();
+        let mut reader = IngressReader::new(metadata.len(), open_limits());
+        reader.bind_source(&metadata, true);
+        write_bytes(&path, b"\"}\n");
+        write_lines(&path, &[line("alert", 2)]);
+        assert_eq!(alerts_seen(&path, &mut reader, 1), [2]);
+        fs::OpenOptions::new().write(true).open(&path).unwrap().set_len(0).unwrap();
+        assert_eq!(reader.poll(&path, Instant::now(), |_| panic!("truncated"))
+                   .stop, Some(PollStop::NoFile));
+        let previous = path.with_extension("retained");
+        fs::rename(&path, &previous).unwrap();
+        write_lines(&path, &[line("alert", 3)]);
+        assert_eq!(reader.poll(&path, Instant::now(), |_| panic!("replaced"))
+                   .stop, Some(PollStop::NoFile));
+        fs::remove_file(previous).unwrap();
+        fs::remove_file(path).unwrap();
     }
 
     #[test]

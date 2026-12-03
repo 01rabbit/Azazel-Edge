@@ -85,6 +85,7 @@ class ManifestSchemaTests(unittest.TestCase):
             components=[{"path": "p", "digest": "d", "size": 1}],
         )
         self.assertEqual(packager.manifest_schema()["keys"], packager.key_paths(document))
+        self.assertEqual(packager.manifest_schema()["optional_keys"], ["capabilities"])
 
     def test_a_new_manifest_field_changes_the_schema(self) -> None:
         """The tie is only worth having if it can fail."""

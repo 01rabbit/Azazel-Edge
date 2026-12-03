@@ -1,0 +1,115 @@
+# Debian 13 amd64 observe-only gateway
+
+This opt-in layout uses a dedicated WAN link, a separate protected
+Ethernet link on `br0`, and optionally a local hostapd AP. It is for an
+isolated approved upstream during qualification. Use the host console to
+configure and recover the gateway, then manage it from the protected LAN.
+
+## Prepare locally
+
+Install Debian’s `systemd-networkd`, `nftables`, `dnsmasq`, `suricata` and,
+for an AP, `hostapd` and `iw`. Reserve the two physical ports and the
+optional AP for this layout before cabling them. Each port must have one
+network manager. Review and retire conflicting profiles for those ports
+from the console. Before changing the host, keep copies of the affected
+network, firewall and service configuration and record the commands that
+restore them. Use a fresh isolated segment with no other DHCP server.
+
+Render the gateway files into a new local directory. This example names
+an isolated on-link IPv4 upstream and a resolver on that segment.
+
+```sh
+python3 installer/internal/render_debian_gateway.py \
+  --wan enp2s0 --protected enp3s0 --wan-address 192.168.44.2/24 \
+  --approved-upstream 192.168.44.64/26 --resolver 192.168.44.70 \
+  --out ./gateway-configuration
+```
+
+For an AP, also pass `--ap`, `--country` and `--ssid`. Provision a WPA2
+pre-shared key directly in the root-owned 0600
+`/etc/hostapd/azazel-gateway.psk` file before enabling the AP. Its entry uses
+`00:00:00:00:00:00` followed by a space and the site-specific 64-hex WPA PSK.
+Use the local console and keep the key out of command arguments and logs.
+
+The protected address is `172.16.0.254/24`. Only protected Ethernet and
+the optional AP belong to `br0`. The WAN carries a static on-link address
+without a default route. Forwarding accepts new IPv4 connections from
+the protected LAN to the approved prefix and only their established or
+related return traffic. WAN administration and IPv6 forwarding are
+closed. DNS listens on the protected address and uses only the chosen
+upstream resolver.
+
+## Apply with the console available
+
+1. Review port ownership, bridge address, the approved upstream and resolver.
+   Check the rendered firewall with `nft --check --file`. Install it as
+   `/etc/nftables.d/azazel-debian-gateway.nft` and include that exact file
+   from the reviewed `/etc/nftables.conf`. Keep the include for reloads
+   and avoid competing firewall managers. The gateway table is separate
+   from Edge’s enforcement tables.
+2. Place the rendered `network/` files in `/etc/systemd/network/`, the
+   sysctl file in `/etc/sysctl.d/`, and the DNS file in `/etc/dnsmasq.d/`.
+   For an AP, install the hostapd file at `/etc/hostapd/azazel-gateway.conf`.
+   Install `azazel-debian-gateway.service` in `/etc/systemd/system/`.
+   Reload the service manager and enable and start the reviewed gateway unit
+   from the console. The persistent sysctl default disables forwarding, and
+   networkd leaves the WAN unaddressed. The gateway unit requires networkd
+   and nftables, and loads policy before adding the WAN address or enabling
+   IPv4 forwarding. A service failure or stop disables forwarding and takes
+   down the WAN. Configure DNS and the optional AP separately, bound to the
+   protected bridge.
+3. Verify the bridge and port membership using `ip -brief address` and
+   `bridge link`, and verify local management, DNS and DHCP using a protected
+   client. Verify one harmless client connection to an approved upstream
+   test service. Confirm an unsolicited WAN client connection cannot
+   reach the protected LAN or the management service.
+4. If the approved route or protected management fails, disconnect the WAN
+   from the console and disable IPv4 forwarding. Stop the gateway DNS/AP
+   and restore the saved network and firewall configuration. Verify console
+   or protected-LAN management before reconnecting any uplink.
+
+Rendering does not apply or enable these settings. The Edge Core package
+continues to contain the same binary and Redirect Policy file. Gateway
+configuration is an explicit owner operation.
+
+Build the 0.2.0 package on the deployment architecture and request its
+gateway manifest capability explicitly.
+
+```sh
+cargo build --release --locked --manifest-path rust/azazel-edge-core/Cargo.toml
+python3 packaging/nexus-core/nexus_core_package.py \
+  --architecture x86_64 --gateway-observation --out ./edge-package
+```
+
+The builder checks the capability on a private copy of the same executable
+it archives. Nexus separately authenticates the manifest and verifies the
+approved archive before it can run the gateway source.
+
+## Source and consumer
+
+The Nexus watcher supplies a protected acquisition record for the admitted
+`br0` and its current ifindex. The source unit runs
+`azazel-edge-core --gateway-source`. It starts one Debian Suricata child with
+AF_PACKET bound to that interface and only the bundled observe-only config
+and lite rules. The source remains unready until the actual child owns a
+packet socket on the admitted ifindex and has the fresh epoch’s EVE file
+open. Logs and capture data remain in the private boot runtime directory.
+
+The Edge consumer uses `azazel-edge-core --gateway-core`. It binds the
+fresh file’s device and inode to the same admission, starts at EOF, and
+skips any partial line already present at startup. An absent, replaced,
+truncated or withdrawn source stops acquisition. The producer never opens
+the passive log for this route. Legacy passive acquisition continues
+independently.
+
+Gateway events and forwarding statistics carry
+`azazel-edge/acquisition/v1` provenance at the private intake socket.
+The source supervisor holds a POSIX byte-range lock on its small readiness
+proof while supervising the admitted capture. The kernel releases the lock
+when the supervisor exits, and Nexus checks it at intake.
+The supervisor refuses to reuse a prior capture epoch or to start while
+an earlier readiness proof remains on disk. Preserve evidence and take
+the services down before an operator recovers a crashed capture from the
+console and obtains a new admission.
+The new route does not reconcile legacy release state or execute any
+enforcement or network configuration from alerts.

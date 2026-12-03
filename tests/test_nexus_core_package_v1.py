@@ -92,6 +92,16 @@ class NexusCorePackageV1Tests(unittest.TestCase):
         second, _ = packager.build(ROOT, Path(self._tmp.name) / "second", architecture=HOST)
         self.assertEqual(self.archive.read_bytes(), second.read_bytes())
 
+    def test_gateway_manifest_binds_capability_from_the_archived_binary(self) -> None:
+        other, gateway_manifest = packager.build(
+            ROOT, Path(self._tmp.name) / "gateway", architecture=HOST, gateway=True,
+        )
+        document = json.loads(gateway_manifest.read_text(encoding="utf-8"))
+        self.assertEqual(document["version"], "0.2.0")
+        self.assertEqual(document["capabilities"], ["gateway_observation_v1"])
+        self.assertNotIn("capabilities", self.manifest)
+        self.assertEqual(other.read_bytes(), self.archive.read_bytes())
+
     def test_the_gzip_header_carries_no_timestamp(self) -> None:
         """Read out of the header rather than inferred from two builds agreeing.
 

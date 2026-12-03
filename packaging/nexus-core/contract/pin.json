@@ -1,22 +1,22 @@
 {
   "architectures": {
     "aarch64": {
-      "artifact": "azazel-edge-core-0.1.0-aarch64.tar.gz",
+      "artifact": "azazel-edge-core-0.2.0-aarch64.tar.gz",
       "elf": {
         "class": "ELFCLASS64",
         "data": "ELFDATA2LSB",
         "machine": "EM_AARCH64"
       },
-      "manifest": "azazel-edge-core-0.1.0-aarch64.manifest.json"
+      "manifest": "azazel-edge-core-0.2.0-aarch64.manifest.json"
     },
     "x86_64": {
-      "artifact": "azazel-edge-core-0.1.0-x86_64.tar.gz",
+      "artifact": "azazel-edge-core-0.2.0-x86_64.tar.gz",
       "elf": {
         "class": "ELFCLASS64",
         "data": "ELFDATA2LSB",
         "machine": "EM_X86_64"
       },
-      "manifest": "azazel-edge-core-0.1.0-x86_64.manifest.json"
+      "manifest": "azazel-edge-core-0.2.0-x86_64.manifest.json"
     }
   },
   "consumer_must": [
@@ -31,5 +31,5 @@
   "manifest_contract": "azazel-edge-core/package-manifest/v2",
   "package": "azazel-edge-core",
   "signed": false,
-  "version": "0.1.0"
+  "version": "0.2.0"
 }
