@@ -5,8 +5,13 @@ from __future__ import annotations
 
 import argparse
 import ipaddress
+import os
 from pathlib import Path
 import re
+import stat
+import subprocess
+import sys
+import time
 
 LAN = ipaddress.IPv4Network("172.16.0.0/24")
 LAN_ADDRESS = "172.16.0.254"
@@ -14,6 +19,51 @@ PRIVATE_UPLINKS = tuple(ipaddress.IPv4Network(item) for item in
                         ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
 IFNAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,14}")
 SSID = re.compile(r"[A-Za-z0-9 _.-]{1,32}")
+STATION_RUNTIME = "/run/azazel-debian-gateway"
+STATION_CREDENTIALS = Path("/etc/wpa_supplicant/azazel-gateway-wan.conf")
+STATION_HELPER = "/usr/local/libexec/azazel-debian-gateway"
+
+
+def check_station_credentials(path: Path) -> None:
+    parent = path.parent.lstat()
+    if not stat.S_ISDIR(parent.st_mode) or parent.st_uid != 0 or parent.st_mode & 0o022:
+        raise ValueError("the station credential directory must be protected")
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(stream.fileno())
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_gid != 0
+                or info.st_nlink != 1 or stat.S_IMODE(info.st_mode) != 0o600):
+            raise ValueError("the station credential file must be root-owned mode 0600")
+        lines = stream.read(2049)
+    pattern = (
+        rb"ctrl_interface=/run/azazel-debian-gateway\n"
+        rb"update_config=0\nnetwork=\{\n"
+        rb"[ \t]+ssid=(?:\"[A-Za-z0-9 _.-]{1,32}\"|(?:[0-9a-fA-F]{2}){1,32})\n"
+        rb"[ \t]+key_mgmt=WPA-PSK\n"
+        rb"[ \t]+proto=RSN\n"
+        rb"[ \t]+pairwise=CCMP\n"
+        rb"[ \t]+psk=[0-9a-fA-F]{64}\n\}\n"
+    )
+    if not re.fullmatch(pattern, lines):
+        raise ValueError("the station needs one complete private WPA2-Personal configuration")
+
+
+def wait_station(interface: str) -> None:
+    if not IFNAME.fullmatch(interface):
+        raise ValueError("invalid station interface")
+    deadline = time.monotonic() + 20
+    while (remaining := deadline - time.monotonic()) > 0:
+        try:
+            result = subprocess.run(
+                ["/usr/sbin/wpa_cli", "-p", STATION_RUNTIME, "-i", interface, "status"],
+                capture_output=True, text=True, timeout=min(1, remaining), check=False,
+            )
+        except subprocess.TimeoutExpired:
+            continue
+        if result.returncode == 0 and "wpa_state=COMPLETED" in result.stdout.splitlines():
+            return
+        time.sleep(min(0.2, max(0, deadline - time.monotonic())))
+    raise ValueError("the approved station did not associate")
 
 
 def render(args: argparse.Namespace) -> dict[str, str]:
@@ -40,6 +90,32 @@ def render(args: argparse.Namespace) -> dict[str, str]:
         raise ValueError("the AP needs an uppercase country code and a 1–32 character SSID")
     if not args.ap and (args.country or args.ssid):
         raise ValueError("AP settings require an explicit AP interface")
+
+    firewall = "/usr/sbin/nft --file /etc/nftables.d/azazel-debian-gateway.nft"
+    address = f"/usr/sbin/ip address replace {wan} dev {args.wan}"
+    link_up = f"/usr/sbin/ip link set dev {args.wan} up"
+    forward = "/usr/sbin/sysctl --write net.ipv4.ip_forward=1"
+    if args.wireless_wan:
+        start = f"""Type=exec
+RuntimeDirectory=azazel-debian-gateway
+RuntimeDirectoryMode=0700
+TimeoutStartSec=30s
+ExecStartPre=/usr/bin/python3 -I {STATION_HELPER} station check
+ExecStartPre={firewall}
+ExecStart=/usr/sbin/wpa_supplicant -D nl80211 -i {args.wan} -c {STATION_CREDENTIALS}
+ExecStartPost=/usr/bin/python3 -I {STATION_HELPER} station wait {args.wan}
+ExecStartPost={address}
+ExecStartPost={link_up}
+ExecStartPost={forward}
+"""
+    else:
+        start = f"""Type=oneshot
+RemainAfterExit=yes
+ExecStart={firewall}
+ExecStart={address}
+ExecStart={link_up}
+ExecStart={forward}
+"""
 
     routes = {
         "network/10-azazel-gateway.netdev": "[NetDev]\nName=br0\nKind=bridge\n",
@@ -80,13 +156,7 @@ PartOf=systemd-networkd.service nftables.service
 After=systemd-sysctl.service systemd-networkd.service nftables.service
 
 [Service]
-Type=oneshot
-RemainAfterExit=yes
-ExecStart=/usr/sbin/nft --file /etc/nftables.d/azazel-debian-gateway.nft
-ExecStart=/usr/sbin/ip address replace {wan} dev {args.wan}
-ExecStart=/usr/sbin/ip link set dev {args.wan} up
-ExecStart=/usr/sbin/sysctl --write net.ipv4.ip_forward=1
-ExecStopPost=/usr/sbin/sysctl --write net.ipv4.ip_forward=0
+{start}ExecStopPost=/usr/sbin/sysctl --write net.ipv4.ip_forward=0
 ExecStopPost=-/usr/sbin/ip link set dev {args.wan} down
 ExecStopPost=-/usr/sbin/ip address del {wan} dev {args.wan}
 
@@ -150,6 +220,7 @@ wpa_psk_file=/etc/hostapd/azazel-gateway.psk
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--wan", required=True)
+    parser.add_argument("--wireless-wan", action="store_true", help="configure the WAN as a WPA2 station")
     parser.add_argument("--protected", required=True)
     parser.add_argument("--wan-address", required=True, help="static IPv4 address and prefix")
     parser.add_argument("--approved-upstream", required=True, help="isolated IPv4 prefix on the WAN link")
@@ -173,4 +244,15 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    if sys.argv[1:] == ["station", "check"]:
+        try:
+            check_station_credentials(STATION_CREDENTIALS)
+        except (OSError, ValueError):
+            raise SystemExit("The private gateway station credential file was refused.") from None
+    elif len(sys.argv) == 4 and sys.argv[1:3] == ["station", "wait"]:
+        try:
+            wait_station(sys.argv[3])
+        except (OSError, ValueError):
+            raise SystemExit("The gateway station did not become available.") from None
+    else:
+        raise SystemExit(main())

@@ -31,6 +31,46 @@ pre-shared key directly in the root-owned 0600
 `00:00:00:00:00:00` followed by a space and the site-specific 64-hex WPA PSK.
 Use the local console and keep the key out of command arguments and logs.
 
+### Wireless WAN alternative
+
+Install Debian’s `wpasupplicant` package. Pass `--wireless-wan` and select the
+station interface with `--wan`. For a concurrent protected AP, name a
+separate radio with `--ap` and keep that AP on `br0`. Reserve the WAN station
+for this gateway service. Disable any other supplicant instance or network
+manager that controls the same radio before enabling this unit.
+
+From the console, create the root-owned 0600 file
+`/etc/wpa_supplicant/azazel-gateway-wan.conf` directly with these fields.
+Replace the sample SSID and the key placeholder locally. Use a quoted SSID
+with letters, digits, spaces, dots, underscores or hyphens, or the unquoted
+hex bytes of the SSID. The file has one station and no fallback network.
+
+```text
+ctrl_interface=/run/azazel-debian-gateway
+update_config=0
+network={
+    ssid="Isolated upstream"
+    key_mgmt=WPA-PSK
+    proto=RSN
+    pairwise=CCMP
+    psk=<site-specific 64-hex WPA PSK>
+}
+```
+
+Install the renderer as the root-owned helper used by the service.
+
+```sh
+sudo install -d -m 0755 /usr/local/libexec
+sudo install -o root -g root -m 0755 installer/internal/render_debian_gateway.py \
+  /usr/local/libexec/azazel-debian-gateway
+```
+
+The gateway starts the foreground supplicant only after the firewall loads.
+It waits up to 20 seconds for WPA association before assigning the WAN
+address or turning on forwarding. If startup fails or the supplicant exits,
+the service disables forwarding and removes the WAN address. The
+supplicant control socket is local and root-only.
+
 The protected address is `172.16.0.254/24`. Only protected Ethernet and
 the optional AP belong to `br0`. The WAN carries a static on-link address
 without a default route. Forwarding accepts new IPv4 connections from

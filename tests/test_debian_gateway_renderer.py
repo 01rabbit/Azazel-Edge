@@ -1,5 +1,6 @@
 """Rendering tests never mutate interfaces or start a system service."""
 
+import runpy
 import subprocess
 import sys
 from pathlib import Path
@@ -10,12 +11,13 @@ import pytest
 RENDERER = Path(__file__).resolve().parents[1] / "installer/internal/render_debian_gateway.py"
 
 
-def render(out, *, wan="enp2s0", protected="enp3s0", network="192.168.44.64/26", ap=()):
+def render(out, *, wan="enp2s0", protected="enp3s0", network="192.168.44.64/26", ap=(),
+           station=False):
     return subprocess.run(
         [sys.executable, str(RENDERER), "--out", str(out),
          "--wan", wan, "--protected", protected,
          "--wan-address", "192.168.44.2/24", "--approved-upstream", network,
-         "--resolver", "192.168.44.70", *ap],
+         "--resolver", "192.168.44.70", *(("--wireless-wan",) if station else ()), *ap],
         capture_output=True, text=True, check=False,
     )
 
@@ -74,10 +76,55 @@ def test_ap_requires_a_separately_provisioned_key(tmp_path):
     assert "wpa_passphrase=" not in access_point
 
 
+def test_wireless_uplink_starts_only_after_firewall_with_separate_ap(tmp_path):
+    out = tmp_path / "configuration"
+    ap = ("--ap", "wlp2s0", "--country", "JP", "--ssid", "Edge lab")
+    result = render(out, wan="wlp1s0", ap=ap, station=True)
+    assert result.returncode == 0, result.stderr
+    unit = (out / "azazel-debian-gateway.service").read_text().splitlines()
+    uplink = (out / "network/10-azazel-uplink.network").read_text()
+    access_point = (out / "azazel-gateway.hostapd.conf").read_text()
+    assert "Type=exec" in unit and "TimeoutStartSec=30s" in unit
+    assert "RuntimeDirectoryMode=0700" in unit
+    assert [line for line in unit if line.startswith("ExecStart")] == [
+        "ExecStartPre=/usr/bin/python3 -I /usr/local/libexec/azazel-debian-gateway station check",
+        "ExecStartPre=/usr/sbin/nft --file /etc/nftables.d/azazel-debian-gateway.nft",
+        "ExecStart=/usr/sbin/wpa_supplicant -D nl80211 -i wlp1s0 -c /etc/wpa_supplicant/azazel-gateway-wan.conf",
+        "ExecStartPost=/usr/bin/python3 -I /usr/local/libexec/azazel-debian-gateway station wait wlp1s0",
+        "ExecStartPost=/usr/sbin/ip address replace 192.168.44.2/24 dev wlp1s0",
+        "ExecStartPost=/usr/sbin/ip link set dev wlp1s0 up",
+        "ExecStartPost=/usr/sbin/sysctl --write net.ipv4.ip_forward=1",
+    ]
+    assert "ExecStopPost=-/usr/sbin/ip link set dev wlp1s0 down" in unit
+    assert "Name=wlp1s0" in uplink and "Bridge=" not in uplink and "Address=" not in uplink
+    assert "interface=wlp2s0\nbridge=br0" in access_point
+    assert "psk=" not in "\n".join(unit)
+
+
+def test_station_wait_requires_an_exact_supplicant_completion(monkeypatch):
+    module = runpy.run_path(str(RENDERER))
+    replies = iter(("wpa_state=SCANNING", "not_wpa_state=COMPLETED", "wpa_state=COMPLETED"))
+    called = []
+
+    def status(argv, **options):
+        called.append(argv)
+        assert options["capture_output"]
+        return subprocess.CompletedProcess(argv, 0, next(replies), "")
+
+    monkeypatch.setattr(module["subprocess"], "run", status)
+    monkeypatch.setattr(module["time"], "sleep", lambda _: None)
+    module["wait_station"]("wlp1s0")
+    assert called == [[
+        "/usr/sbin/wpa_cli", "-p", "/run/azazel-debian-gateway", "-i", "wlp1s0", "status",
+    ]] * 3
+
+
 @pytest.mark.parametrize("options", [
     {"wan": "br0"}, {"wan": "enp3s0"}, {"wan": "enp2s0\nfoo"},
     {"network": "0.0.0.0/0"}, {"network": "192.168.44.128/26"},
     {"ap": ("--ap", "wlp1s0")}, {"ap": ("--country", "JP")},
+    {"wan": "wlp1s0", "station": True,
+     "ap": ("--ap", "wlp1s0", "--country", "JP", "--ssid", "Edge lab")},
 ])
 def test_refusal_writes_nothing(tmp_path, options):
     out = tmp_path / "configuration"
