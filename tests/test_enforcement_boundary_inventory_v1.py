@@ -60,6 +60,7 @@ FIREWALL_LIBRARIES = frozenset({"pyroute2", "nftables", "iptc"})
 # Every Python module in the tree that runs a firewall tool. None consumes an
 # ActionArbiter decision. Each has a row in the boundary doc.
 REVIEWED_FIREWALL_CALLERS: Dict[str, str] = {
+    "installer/internal/render_debian_gateway.py": "operator-rendered Debian baseline firewall unit and read-only network readiness checks",
     "py/azazel_edge/outcome/postcondition.py": "read-only observation of the core's enforcement postcondition",
     "py/azazel_edge/service_objectives/so04_rollback_completion.py": "SO-04 harness on dummy interfaces it creates",
     "py/azazel_edge_control/wifi_connect.py": "uplink NAT after a Wi-Fi connect; changes network state, not a defensive action",

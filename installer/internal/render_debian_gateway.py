@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import ipaddress
+import json
 import os
 from pathlib import Path
 import re
@@ -21,7 +22,11 @@ IFNAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,14}")
 SSID = re.compile(r"[A-Za-z0-9 _.-]{1,32}")
 STATION_RUNTIME = "/run/azazel-debian-gateway"
 STATION_CREDENTIALS = Path("/etc/wpa_supplicant/azazel-gateway-wan.conf")
-STATION_HELPER = "/usr/local/libexec/azazel-debian-gateway"
+HELPER = "/usr/local/libexec/azazel-debian-gateway"
+AP_RUNTIME = "/run/azazel-debian-gateway-ap"
+GATEWAY_UNIT = "azazel-debian-gateway.service"
+AP_UNIT = "azazel-debian-gateway-ap.service"
+DNS_UNIT = "azazel-debian-gateway-dns.service"
 
 
 def check_station_credentials(path: Path) -> None:
@@ -48,22 +53,63 @@ def check_station_credentials(path: Path) -> None:
         raise ValueError("the station needs one complete private WPA2-Personal configuration")
 
 
+def wait_until(ready, reason: str) -> None:
+    deadline = time.monotonic() + 20.0
+    while (remaining := deadline - time.monotonic()) > 0:
+        try:
+            if ready(min(1, remaining)):
+                return
+        except (OSError, ValueError, subprocess.TimeoutExpired):
+            pass
+        time.sleep(min(0.2, max(0, deadline - time.monotonic())))
+    raise ValueError(reason)
+
+
+def control_state(argv: list[str], expected: str, timeout: float) -> bool:
+    result = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, check=False)
+    return result.returncode == 0 and expected in result.stdout.splitlines()
+
+
 def wait_station(interface: str) -> None:
     if not IFNAME.fullmatch(interface):
         raise ValueError("invalid station interface")
-    deadline = time.monotonic() + 20
-    while (remaining := deadline - time.monotonic()) > 0:
-        try:
-            result = subprocess.run(
-                ["/usr/sbin/wpa_cli", "-p", STATION_RUNTIME, "-i", interface, "status"],
-                capture_output=True, text=True, timeout=min(1, remaining), check=False,
-            )
-        except subprocess.TimeoutExpired:
-            continue
-        if result.returncode == 0 and "wpa_state=COMPLETED" in result.stdout.splitlines():
-            return
-        time.sleep(min(0.2, max(0, deadline - time.monotonic())))
-    raise ValueError("the approved station did not associate")
+    command = ["/usr/sbin/wpa_cli", "-p", STATION_RUNTIME, "-i", interface, "status"]
+    wait_until(lambda timeout: control_state(command, "wpa_state=COMPLETED", timeout),
+               "the approved station did not associate")
+
+
+def bridge_member(interface: str) -> bool:
+    master = Path("/sys/class/net") / interface / "master"
+    return master.resolve(strict=True) == Path("/sys/class/net/br0").resolve(strict=True)
+
+
+def wait_protected_bridge(interface: str) -> None:
+    if not IFNAME.fullmatch(interface):
+        raise ValueError("invalid protected interface")
+
+    def ready(timeout: float) -> bool:
+        if not Path("/sys/class/net/br0/bridge").is_dir() or not bridge_member(interface):
+            return False
+        result = subprocess.run(
+            ["/usr/sbin/ip", "-j", "-4", "address", "show", "dev", "br0"],
+            capture_output=True, text=True, timeout=timeout, check=False,
+        )
+        if result.returncode != 0:
+            return False
+        interfaces = json.loads(result.stdout)
+        return any(item.get("ifname") == "br0" and "UP" in item.get("flags", [])
+                   and any(address.get("local") == LAN_ADDRESS and address.get("prefixlen") == 24
+                           for address in item.get("addr_info", [])) for item in interfaces)
+
+    wait_until(ready, "the protected bridge did not become ready")
+
+
+def wait_access_point(interface: str) -> None:
+    if not IFNAME.fullmatch(interface):
+        raise ValueError("invalid access point interface")
+    command = ["/usr/sbin/hostapd_cli", "-p", AP_RUNTIME, "-i", interface, "status"]
+    wait_until(lambda timeout: bridge_member(interface) and control_state(command, "state=ENABLED", timeout),
+               "the protected access point did not become ready")
 
 
 def render(args: argparse.Namespace) -> dict[str, str]:
@@ -91,7 +137,10 @@ def render(args: argparse.Namespace) -> dict[str, str]:
     if not args.ap and (args.country or args.ssid):
         raise ValueError("AP settings require an explicit AP interface")
 
+    bridge = f"/usr/bin/python3 -I {HELPER} network bridge {args.protected}"
     firewall = "/usr/sbin/nft --file /etc/nftables.d/azazel-debian-gateway.nft"
+    waiting_for = " ".join(["systemd-networkd.service", "nftables.service", DNS_UNIT]
+                           + ([AP_UNIT] if args.ap else []))
     address = f"/usr/sbin/ip address replace {wan} dev {args.wan}"
     link_up = f"/usr/sbin/ip link set dev {args.wan} up"
     forward = "/usr/sbin/sysctl --write net.ipv4.ip_forward=1"
@@ -99,11 +148,12 @@ def render(args: argparse.Namespace) -> dict[str, str]:
         start = f"""Type=exec
 RuntimeDirectory=azazel-debian-gateway
 RuntimeDirectoryMode=0700
-TimeoutStartSec=30s
-ExecStartPre=/usr/bin/python3 -I {STATION_HELPER} station check
+TimeoutStartSec=50s
+ExecStartPre={bridge}
+ExecStartPre=/usr/bin/python3 -I {HELPER} station check
 ExecStartPre={firewall}
 ExecStart=/usr/sbin/wpa_supplicant -D nl80211 -i {args.wan} -c {STATION_CREDENTIALS}
-ExecStartPost=/usr/bin/python3 -I {STATION_HELPER} station wait {args.wan}
+ExecStartPost=/usr/bin/python3 -I {HELPER} station wait {args.wan}
 ExecStartPost={address}
 ExecStartPost={link_up}
 ExecStartPost={forward}
@@ -111,6 +161,8 @@ ExecStartPost={forward}
     else:
         start = f"""Type=oneshot
 RemainAfterExit=yes
+TimeoutStartSec=30s
+ExecStartPre={bridge}
 ExecStart={firewall}
 ExecStart={address}
 ExecStart={link_up}
@@ -124,6 +176,7 @@ Name=br0
 
 [Network]
 Address={LAN_ADDRESS}/24
+ConfigureWithoutCarrier=yes
 DHCP=no
 LinkLocalAddressing=no
 IPv6AcceptRA=no
@@ -149,11 +202,12 @@ DHCP=no
 LinkLocalAddressing=no
 IPv6AcceptRA=no
 """,
-        "azazel-debian-gateway.service": f"""[Unit]
+        GATEWAY_UNIT: f"""[Unit]
 Description=Azazel Debian isolated IPv4 gateway
-BindsTo=systemd-networkd.service nftables.service
+BindsTo={waiting_for}
 PartOf=systemd-networkd.service nftables.service
-After=systemd-sysctl.service systemd-networkd.service nftables.service
+After=systemd-sysctl.service {waiting_for}
+Before=azazel-activated.service
 
 [Service]
 {start}ExecStopPost=/usr/sbin/sysctl --write net.ipv4.ip_forward=0
@@ -163,8 +217,21 @@ ExecStopPost=-/usr/sbin/ip address del {wan} dev {args.wan}
 [Install]
 WantedBy=multi-user.target
 """,
+        DNS_UNIT: f"""[Unit]
+Description=Azazel protected gateway DNS and DHCP
+BindsTo=systemd-networkd.service
+After=systemd-networkd.service
+PartOf={GATEWAY_UNIT}
+
+[Service]
+Type=exec
+TimeoutStartSec=30s
+ExecStartPre={bridge}
+ExecStart=/usr/sbin/dnsmasq --keep-in-foreground --conf-file=/etc/azazel-edge/azazel-gateway-dnsmasq.conf
+""",
         "azazel-gateway.dnsmasq.conf": f"""interface=br0
 listen-address={LAN_ADDRESS}
+except-interface=lo
 bind-interfaces
 no-resolv
 server={resolver}
@@ -201,9 +268,26 @@ table inet azazel_gateway {{
                                    f"net/ipv6/conf/{args.wan}/disable_ipv6=1\n"),
     }
     if args.ap:
+        routes[AP_UNIT] = f"""[Unit]
+Description=Azazel protected gateway access point
+BindsTo=systemd-networkd.service
+After=systemd-networkd.service
+PartOf={GATEWAY_UNIT}
+
+[Service]
+Type=exec
+RuntimeDirectory=azazel-debian-gateway-ap
+RuntimeDirectoryMode=0700
+TimeoutStartSec=45s
+ExecStartPre={bridge}
+ExecStart=/usr/sbin/hostapd /etc/hostapd/azazel-gateway.conf
+ExecStartPost=/usr/bin/python3 -I {HELPER} network ap {args.ap}
+"""
         routes["azazel-gateway.hostapd.conf"] = f"""interface={args.ap}
 bridge=br0
 driver=nl80211
+ctrl_interface={AP_RUNTIME}
+ctrl_interface_group=0
 ssid={args.ssid}
 country_code={args.country}
 ieee80211d=1
@@ -254,5 +338,11 @@ if __name__ == "__main__":
             wait_station(sys.argv[3])
         except (OSError, ValueError):
             raise SystemExit("The gateway station did not become available.") from None
+    elif len(sys.argv) == 4 and sys.argv[1] == "network":
+        checks = {"bridge": wait_protected_bridge, "ap": wait_access_point}
+        try:
+            checks[sys.argv[2]](sys.argv[3])
+        except (KeyError, OSError, ValueError):
+            raise SystemExit("The protected gateway network did not become available.") from None
     else:
         raise SystemExit(main())

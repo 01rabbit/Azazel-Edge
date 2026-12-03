@@ -50,9 +50,17 @@ def test_boot_failure_cannot_enable_forwarding_or_address_the_wan(tmp_path):
     policy = (out / "azazel-gateway.nft").read_text()
     assert policy.startswith("destroy table inet azazel_gateway\ntable inet azazel_gateway")
     unit = (out / "azazel-debian-gateway.service").read_text().splitlines()
-    assert "BindsTo=systemd-networkd.service nftables.service" in unit
+    dependencies = "systemd-networkd.service nftables.service azazel-debian-gateway-dns.service"
+    assert f"BindsTo={dependencies}" in unit
     assert "PartOf=systemd-networkd.service nftables.service" in unit
-    assert "After=systemd-sysctl.service systemd-networkd.service nftables.service" in unit
+    assert f"After=systemd-sysctl.service {dependencies}" in unit
+    assert "Before=azazel-activated.service" in unit
+    assert "ExecStartPre=/usr/bin/python3 -I /usr/local/libexec/azazel-debian-gateway network bridge enp3s0" in unit
+    assert "azazel-debian-gateway-ap.service" not in "\n".join(unit)
+    dns = (out / "azazel-debian-gateway-dns.service").read_text()
+    assert "PartOf=azazel-debian-gateway.service" in dns
+    assert ("ExecStart=/usr/sbin/dnsmasq --keep-in-foreground "
+            "--conf-file=/etc/azazel-edge/azazel-gateway-dnsmasq.conf") in dns
     assert [line for line in unit if line.startswith("ExecStart=")] == [
         "ExecStart=/usr/sbin/nft --file /etc/nftables.d/azazel-debian-gateway.nft",
         "ExecStart=/usr/sbin/ip address replace 192.168.44.2/24 dev enp2s0",
@@ -84,9 +92,10 @@ def test_wireless_uplink_starts_only_after_firewall_with_separate_ap(tmp_path):
     unit = (out / "azazel-debian-gateway.service").read_text().splitlines()
     uplink = (out / "network/10-azazel-uplink.network").read_text()
     access_point = (out / "azazel-gateway.hostapd.conf").read_text()
-    assert "Type=exec" in unit and "TimeoutStartSec=30s" in unit
+    assert "Type=exec" in unit and "TimeoutStartSec=50s" in unit
     assert "RuntimeDirectoryMode=0700" in unit
     assert [line for line in unit if line.startswith("ExecStart")] == [
+        "ExecStartPre=/usr/bin/python3 -I /usr/local/libexec/azazel-debian-gateway network bridge enp3s0",
         "ExecStartPre=/usr/bin/python3 -I /usr/local/libexec/azazel-debian-gateway station check",
         "ExecStartPre=/usr/sbin/nft --file /etc/nftables.d/azazel-debian-gateway.nft",
         "ExecStart=/usr/sbin/wpa_supplicant -D nl80211 -i wlp1s0 -c /etc/wpa_supplicant/azazel-gateway-wan.conf",
@@ -98,6 +107,15 @@ def test_wireless_uplink_starts_only_after_firewall_with_separate_ap(tmp_path):
     assert "ExecStopPost=-/usr/sbin/ip link set dev wlp1s0 down" in unit
     assert "Name=wlp1s0" in uplink and "Bridge=" not in uplink and "Address=" not in uplink
     assert "interface=wlp2s0\nbridge=br0" in access_point
+    assert "ctrl_interface=/run/azazel-debian-gateway-ap" in access_point
+    assert "Before=azazel-activated.service" in unit
+    assert any(line.startswith("After=") and "azazel-debian-gateway-ap.service" in line for line in unit)
+    assert any(line.startswith("BindsTo=") and "azazel-debian-gateway-ap.service" in line for line in unit)
+    ap_unit = (out / "azazel-debian-gateway-ap.service").read_text()
+    assert "RuntimeDirectoryMode=0700" in ap_unit
+    assert "ExecStart=/usr/sbin/hostapd /etc/hostapd/azazel-gateway.conf" in ap_unit
+    assert "ExecStartPost=/usr/bin/python3 -I /usr/local/libexec/azazel-debian-gateway network ap wlp2s0" in ap_unit
+    assert "hostapd.service" not in ap_unit
     assert "psk=" not in "\n".join(unit)
 
 
@@ -117,6 +135,26 @@ def test_station_wait_requires_an_exact_supplicant_completion(monkeypatch):
     assert called == [[
         "/usr/sbin/wpa_cli", "-p", "/run/azazel-debian-gateway", "-i", "wlp1s0", "status",
     ]] * 3
+
+
+def test_ap_wait_requires_bridge_membership_and_enabled_daemon(monkeypatch):
+    module = runpy.run_path(str(RENDERER))
+    states = iter(("state=DFS", "state=ENABLED"))
+    calls = []
+    globals_ = module["wait_access_point"].__globals__
+    members = iter((False, True, True))
+
+    def status(argv, **options):
+        calls.append(argv)
+        return subprocess.CompletedProcess(argv, 0, next(states), "")
+
+    monkeypatch.setitem(globals_, "bridge_member", lambda _: next(members))
+    monkeypatch.setattr(module["subprocess"], "run", status)
+    monkeypatch.setattr(module["time"], "sleep", lambda _: None)
+    module["wait_access_point"]("wlp2s0")
+    assert calls == [[
+        "/usr/sbin/hostapd_cli", "-p", "/run/azazel-debian-gateway-ap", "-i", "wlp2s0", "status",
+    ]] * 2
 
 
 @pytest.mark.parametrize("options", [

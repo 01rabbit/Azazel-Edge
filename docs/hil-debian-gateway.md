@@ -7,8 +7,9 @@ configure and recover the gateway, then manage it from the protected LAN.
 
 ## Prepare locally
 
-Install Debian’s `systemd-networkd`, `nftables`, `dnsmasq`, `suricata` and,
-for an AP, `hostapd` and `iw`. Reserve the two physical ports and the
+Use Debian’s systemd-networkd and install `iproute2`, `procps`,
+`nftables`, `dnsmasq-base`, `suricata` and, for an AP, `hostapd` and
+`iw`. Reserve the two physical ports and the
 optional AP for this layout before cabling them. Each port must have one
 network manager. Review and retire conflicting profiles for those ports
 from the console. Before changing the host, keep copies of the affected
@@ -57,14 +58,6 @@ network={
 }
 ```
 
-Install the renderer as the root-owned helper used by the service.
-
-```sh
-sudo install -d -m 0755 /usr/local/libexec
-sudo install -o root -g root -m 0755 installer/internal/render_debian_gateway.py \
-  /usr/local/libexec/azazel-debian-gateway
-```
-
 The gateway starts the foreground supplicant only after the firewall loads.
 It waits up to 20 seconds for WPA association before assigning the WAN
 address or turning on forwarding. If startup fails or the supplicant exits,
@@ -81,29 +74,50 @@ upstream resolver.
 
 ## Apply with the console available
 
+Install the renderer as the root-owned helper used by the generated services
+for either wired or wireless uplink.
+
+```sh
+sudo install -d -m 0755 /usr/local/libexec
+sudo install -o root -g root -m 0755 installer/internal/render_debian_gateway.py \
+  /usr/local/libexec/azazel-debian-gateway
+```
+
 1. Review port ownership, bridge address, the approved upstream and resolver.
    Check the rendered firewall with `nft --check --file`. Install it as
    `/etc/nftables.d/azazel-debian-gateway.nft` and include that exact file
    from the reviewed `/etc/nftables.conf`. Keep the include for reloads
    and avoid competing firewall managers. The gateway table is separate
    from Edge’s enforcement tables.
-2. Place the rendered `network/` files in `/etc/systemd/network/`, the
-   sysctl file in `/etc/sysctl.d/`, and the DNS file in `/etc/dnsmasq.d/`.
-   For an AP, install the hostapd file at `/etc/hostapd/azazel-gateway.conf`.
-   Install `azazel-debian-gateway.service` in `/etc/systemd/system/`.
-   Reload the service manager and enable and start the reviewed gateway unit
-   from the console. The persistent sysctl default disables forwarding, and
-   networkd leaves the WAN unaddressed. The gateway unit requires networkd
-   and nftables, and loads policy before adding the WAN address or enabling
-   IPv4 forwarding. A service failure or stop disables forwarding and takes
-   down the WAN. Configure DNS and the optional AP separately, bound to the
-   protected bridge.
-3. Verify the bridge and port membership using `ip -brief address` and
+2. Place the rendered `network/` files in `/etc/systemd/network/`, and the
+   sysctl file in `/etc/sysctl.d/`. Create `/etc/azazel-edge/` owned by root
+   and install the rendered DNS file as
+   `/etc/azazel-edge/azazel-gateway-dnsmasq.conf`. The named gateway DNS unit
+   invokes the daemon from `dnsmasq-base` directly. Keep any separate DNS
+   or DHCP instance off the protected link. For an AP, install the rendered
+   hostapd file at `/etc/hostapd/azazel-gateway.conf`. The named gateway AP
+   unit invokes hostapd directly with this file, including when Debian's
+   generic hostapd unit is masked.
+3. Install the rendered `azazel-debian-gateway.service`,
+   `azazel-debian-gateway-dns.service` and, when rendered,
+   `azazel-debian-gateway-ap.service` in `/etc/systemd/system/`.
+   Reload the service manager and enable and start
+   `azazel-debian-gateway.service` from the console. It starts its required
+   DNS and optional AP units. The services verify the protected Ethernet
+   membership and address on `br0` with a bounded wait. When configured,
+   the AP unit waits for hostapd to report enabled and checks that the AP
+   joined the bridge. The gateway unit finishes before
+   `azazel-activated.service` on boot. The persistent sysctl default
+   disables forwarding, and networkd leaves the WAN unaddressed. Gateway
+   startup loads firewall policy before addressing the WAN or enabling IPv4
+   forwarding. A service failure or stop disables forwarding and takes
+   down the WAN.
+4. Verify the bridge and port membership using `ip -brief address` and
    `bridge link`, and verify local management, DNS and DHCP using a protected
    client. Verify one harmless client connection to an approved upstream
    test service. Confirm an unsolicited WAN client connection cannot
    reach the protected LAN or the management service.
-4. If the approved route or protected management fails, disconnect the WAN
+5. If the approved route or protected management fails, disconnect the WAN
    from the console and disable IPv4 forwarding. Stop the gateway DNS/AP
    and restore the saved network and firewall configuration. Verify console
    or protected-LAN management before reconnecting any uplink.
