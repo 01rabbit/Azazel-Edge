@@ -245,15 +245,28 @@ a released artifact.
 Build the release from a reviewed commit with the native Rust toolchain.
 `--release-out` snapshots Git HEAD and compiles the exact committed source in
 a fresh directory. A local prebuilt binary and uncommitted changes are
-outside that input. Use the installed rustc component that provides the
-standard-library copyright and license files. The release mode checks the
-original registry archives against the committed lock, builds a private
-Cargo directory source from those verified bytes, and compiles offline using
-that source. It ignores Cargo's existing extracted source cache, Cargo
-environment overrides and custom rustc wrappers. Compiler source paths inside
-the private build directory map to a stable prefix for reproducible handoffs.
-The native tools found on the operator's PATH, their Rust toolchain installation,
-the linker and the build host remain trusted build inputs.
+outside that input. The release mode checks the original registry archives
+against the committed lock, builds a private Cargo directory source, and
+compiles offline. The caller's `CARGO_HOME` (or `~/.cargo`) locates the
+original archives. Cargo itself uses an empty private home and never reads
+the caller's Cargo home configuration or extracted source cache. The
+packager refuses `.cargo/config` and `.cargo/config.toml` in the snapshot's
+invocation directory or in any ancestor, including the scratch parent
+selected by Python (which can come from `TMPDIR`).
+
+The build subprocess drops inherited `CARGO_*`, `RUSTC`, `RUSTC_WRAPPER`,
+`RUSTC_WORKSPACE_WRAPPER` and `RUSTFLAGS` settings, then sets its own Cargo
+home, output directory, compiler command, empty wrappers and remap flag.
+The flag maps the private build directory to a stable source path. Other
+settings are inherited, including `PATH`, Rustup toolchain selection,
+`RUSTC_BOOTSTRAP`, native compiler/linker variables such as `CC`, `CFLAGS`,
+`LDFLAGS` and their target variants, and library search settings. Git,
+packaging, binary checks and Rust notice discovery also use the host
+environment. Use a reviewed host image with recorded native toolchain,
+linker, system libraries and environment. Install the rustc component
+that provides the standard-library copyright and license files. The
+rebuild comparison holds those inputs fixed and varies the scratch
+directory and ignored overrides.
 
 ```sh
 cargo fetch --locked --manifest-path rust/azazel-edge-core/Cargo.toml
@@ -261,8 +274,15 @@ python3 packaging/nexus-core/nexus_core_package.py \
   --gateway-observation --architecture "$(uname -m)" --release-out dist/nexus-core-release
 ```
 
-Each successful release publishes one
-`azazel-edge-core-<version>-<arch>.release.tar.gz` atomically. It contains
+Each output directory holds the first
+`azazel-edge-core-<version>-<arch>.release.tar.gz` published for that version
+and architecture. A same-filesystem hard link publishes the completed
+wrapper atomically and exclusively. Concurrent identical builds can both
+succeed. A retry with identical bytes returns the existing path. A build
+with a different source revision, gateway setting or payload is refused
+if it produces different wrapper bytes. Use a separate output directory to
+evaluate an alternate candidate for the same version and architecture.
+The wrapper contains
 the strict Nexus payload and v2 manifest, the license companion and the
 SHA-256 checksum list. The legacy prebuilt command in §7 continues to emit
 its three original files to its own directory. Publish the outer release
@@ -293,8 +313,17 @@ in `edge-slot/` when required, and pass that directory to Nexus's
 `tools/build_offline_bundle.py --edge-package`. The current Nexus slot
 ingests the strict payload files. Convey the original Edge handoff archive
 beside the resulting Nexus offline archive so the recipient receives the
-corresponding notices, and record both archive digests in the approved
-distribution manifest.
+corresponding notices. In the authenticated distribution manifest, record
+one selection for the target that names the outer Edge wrapper SHA-256,
+the exact Edge payload digest accepted by Nexus, and the resulting Nexus
+offline archive SHA-256. The pinned wrapper covers the v2 manifest, payload
+and notices. The v2 manifest and `NOTICE.json` both name the payload digest
+for that selection. Nexus independently checks the strict slot against
+its reviewed digest and applies its issuer-signature policy. A fresh
+locked-build payload with a changed digest remains refused by the existing
+Nexus pins. An alternate candidate requires a separately approved digest,
+the corresponding issuer signature where required, and applicable
+qualification before distribution.
 [Nexus offline runbook](https://github.com/01rabbit/Azazel-Nexus/blob/main/docs/hil-runbooks/offline-install.md)
 
 ### A local build that reproduces bit for bit
@@ -314,11 +343,11 @@ python3 packaging/nexus-core/nexus_core_package.py --architecture "$(uname -m)" 
 
 An earlier payload-only build using
 `rust@sha256:09027f873d45b8ecd1dc86f1fa13b7a62b875c961f017a0e331267b350430137`
-(rustc 1.99.1 on Debian Trixie) produced byte-identical binaries on each CPU (three aarch64 runs, two x86_64 runs), so
-the package digest is a function of the tree and the toolchain, and a
-consumer can rebuild the artifact it pins. A digest still changes whenever
-the core's source, `config/redirect_policy.yaml`, `Cargo.lock` or the image
-changes.
+(rustc 1.99.1 on Debian Trixie) produced byte-identical binaries on each CPU
+(three aarch64 runs, two x86_64 runs). That result covers the recorded inputs
+and build environment. A change to the core source,
+`config/redirect_policy.yaml`, `Cargo.lock` or build image can change the
+payload digest.
 
 ### What is checked is what is packaged
 

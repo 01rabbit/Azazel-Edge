@@ -1638,6 +1638,15 @@ jobs:
         run: |
           python packaging/nexus-core/nexus_core_package.py --gateway-observation --architecture "${{ matrix.arch }}" --out dist/nexus-core
           python packaging/nexus-core/nexus_core_package.py --gateway-observation --architecture "${{ matrix.arch }}" --release-out dist/nexus-core-release
+          env CARGO_BUILD_TARGET=invalid-target CARGO_TARGET_DIR=/invalid-edge-target \
+            CARGO_ENCODED_RUSTFLAGS=--invalid-rust-flag RUSTFLAGS=--invalid-rust-flag \
+            RUSTC=/invalid-rustc RUSTC_WRAPPER=/invalid-wrapper \
+            RUSTC_WORKSPACE_WRAPPER=/invalid-workspace-wrapper \
+            python packaging/nexus-core/nexus_core_package.py --gateway-observation \
+              --architecture "${{ matrix.arch }}" --release-out dist/nexus-core-release-rebuild
+          for release in dist/nexus-core-release/*.release.tar.gz; do
+            cmp "$release" "dist/nexus-core-release-rebuild/${release##*/}"
+          done
           python - <<'PY'
           import hashlib, json, pathlib, subprocess, tarfile, tomllib
           arch = "${{ matrix.arch }}"

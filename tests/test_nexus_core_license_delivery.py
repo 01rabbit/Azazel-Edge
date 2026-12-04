@@ -6,6 +6,8 @@ import hashlib
 import io
 import json
 import tarfile
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 
 import pytest
 
@@ -273,3 +275,110 @@ def test_acquisition_cleanup_retry_and_preserve_existing_destination(
     assert slot.is_dir()
     assert len(list(slot.iterdir())) == 2
     assert len(list(destination.glob("*.licenses.tar.gz"))) == 1
+
+
+@pytest.mark.parametrize("difference", ["source", "gateway", "payload"])
+def test_conflicting_release_refused_and_identical_retry_keeps_inode(
+    release_inputs, tmp_path, monkeypatch, difference
+):
+    checkout, _ = release_inputs
+    root = checkout("x86_64")
+    published = packager.build_release(root, tmp_path / "release", architecture="x86_64")
+    original = published.read_bytes()
+    inode = published.stat().st_ino
+    with monkeypatch.context() as patch:
+        fresh_checkout = packager._fresh_release_checkout
+
+        def conflicting_checkout(root, snapshot):
+            commit = fresh_checkout(root, snapshot)
+            if difference == "payload":
+                binary = snapshot / "rust/azazel-edge-core/target/release/azazel-edge-core"
+                with binary.open("ab") as output:
+                    output.write(b"changed payload")
+            return "2" * 40 if difference == "source" else commit
+
+        patch.setattr(packager, "_fresh_release_checkout", conflicting_checkout)
+        other = packager.build_release(
+            root, tmp_path / "other", architecture="x86_64", gateway=difference == "gateway"
+        )
+        with pytest.raises(ValueError, match="trusted digest"):
+            acquisition.acquire(other, _sha256(original), tmp_path / "wrong-acquisition")
+        with pytest.raises(packager.BuildRefused, match="conflicting release candidate"):
+            packager.build_release(
+                root, published.parent, architecture="x86_64", gateway=difference == "gateway"
+            )
+
+    assert packager.build_release(root, published.parent, architecture="x86_64") == published
+    assert published.read_bytes() == original
+    assert published.stat().st_ino == inode
+    assert list(published.parent.iterdir()) == [published]
+    assert acquisition.acquire(published, _sha256(original), tmp_path / "original-acquisition").is_dir()
+
+
+@pytest.mark.parametrize("conflict", [False, True])
+def test_concurrent_release_is_first_writer_wins(release_inputs, tmp_path, monkeypatch, conflict):
+    checkout, _ = release_inputs
+    root = checkout("x86_64")
+    out = tmp_path / "release"
+    originals = {
+        gateway: packager.build_release(
+            root, tmp_path / str(gateway), architecture="x86_64", gateway=gateway
+        ).read_bytes()
+        for gateway in (False, True)
+    }
+    ready = Barrier(2)
+    link = packager.os.link
+
+    def simultaneous_link(source, destination):
+        ready.wait(timeout=15)
+        link(source, destination)
+
+    def publish(gateway):
+        try:
+            return packager.build_release(root, out, architecture="x86_64", gateway=gateway)
+        except packager.BuildRefused as exc:
+            assert "conflicting release candidate" in str(exc)
+            return None
+
+    with monkeypatch.context() as patch:
+        patch.setattr(packager.os, "link", simultaneous_link)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(publish, (False, conflict)))
+
+    published, = out.iterdir()
+    assert results.count(published) == (1 if conflict else 2)
+    assert published.read_bytes() == originals[results.index(published) == 1 and conflict]
+
+
+def test_release_can_retry_after_publication_failure(release_inputs, tmp_path, monkeypatch):
+    checkout, _ = release_inputs
+    root = checkout("x86_64")
+    out = tmp_path / "release"
+
+    def interrupted_link(*args):
+        raise OSError("publication interrupted")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(packager.os, "link", interrupted_link)
+        with pytest.raises(OSError, match="publication interrupted"):
+            packager.build_release(root, out, architecture="x86_64")
+    assert not list(out.iterdir())
+    assert packager.build_release(root, out, architecture="x86_64").is_file()
+
+
+@pytest.mark.parametrize("config_name", ["config", "config.toml"])
+@pytest.mark.parametrize("symlink", [False, True])
+def test_release_refuses_ambient_cargo_configuration(tmp_path, config_name, symlink):
+    parent = tmp_path / "parent"
+    config = parent / ".cargo" / config_name
+    config.parent.mkdir(parents=True)
+    config.write_text('[build]\nrustc = "/should-never-run"\n')
+    scratch = parent / "azazel-edge-release"
+    snapshot = scratch / "source"
+    snapshot.mkdir(parents=True)
+    if symlink:
+        relocated = tmp_path / "relocated"
+        relocated.symlink_to(scratch, target_is_directory=True)
+        snapshot = relocated / "source"
+    with pytest.raises(packager.BuildRefused, match="release Cargo configuration is not allowed"):
+        packager._refuse_cargo_configuration(snapshot)

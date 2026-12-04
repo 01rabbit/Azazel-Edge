@@ -687,6 +687,17 @@ def write_contract(root: Path, out_dir: Path) -> list[Path]:
 
 
 
+def _refuse_cargo_configuration(directory: Path) -> None:
+    # Cargo searches the invocation directory and all ancestors, even with a
+    # private CARGO_HOME and an explicit --manifest-path.
+    directory = directory.resolve()
+    for parent in (directory, *directory.parents):
+        for name in ("config", "config.toml"):
+            config = parent / ".cargo" / name
+            if config.exists() or config.is_symlink():
+                raise BuildRefused(f"release Cargo configuration is not allowed: {config}")
+
+
 def _fresh_release_checkout(root: Path, snapshot: Path) -> str:
     git = ["git", "-C", str(root.resolve())]
     commit = subprocess.check_output([*git, "rev-parse", "HEAD^{commit}"], text=True, timeout=30).strip()
@@ -707,6 +718,7 @@ def _fresh_release_checkout(root: Path, snapshot: Path) -> str:
                 assert source_file is not None
                 output.write_bytes(source_file.read())
                 output.chmod(entry.mode & 0o777)
+    _refuse_cargo_configuration(snapshot)
     target = snapshot / "rust/azazel-edge-core/target"
     if target.exists():
         raise BuildRefused("release source snapshot already contains a build target")
@@ -737,16 +749,20 @@ def _fresh_release_checkout(root: Path, snapshot: Path) -> str:
     return commit
 
 
+_RELEASE_STAGING_PREFIX = ".azazel-edge-release-stage-"
+
+
 def build_release(
     root: Path, out_dir: Path, *, architecture: str, gateway: bool = False
 ) -> Path:
     """Build a fresh Git snapshot and publish the self-contained release handoff."""
     if out_dir.is_dir() and any(
-        not name.endswith(".release.tar.gz") for name in os.listdir(out_dir)
+        not (name.endswith(".release.tar.gz") or name.startswith(_RELEASE_STAGING_PREFIX))
+        for name in os.listdir(out_dir)
     ):
         raise BuildRefused("use a separate output directory for release handoffs")
     with tempfile.TemporaryDirectory(prefix="azazel-edge-release-") as scratch:
-        stage = Path(scratch)
+        stage = Path(scratch).resolve()
         snapshot = stage / "source"
         commit = _fresh_release_checkout(root, snapshot)
         archive, manifest = build(snapshot, stage, architecture=architecture, gateway=gateway)
@@ -770,15 +786,23 @@ def build_release(
         checksum = "".join(f"{sha256(data)}  {name}\n" for name, data in members)
         out_dir.mkdir(parents=True, exist_ok=True)
         release = out_dir / f"{base}.release.tar.gz"
-        with tempfile.NamedTemporaryFile(dir=out_dir, delete=False) as output:
-            temporary = Path(output.name)
+        with tempfile.TemporaryDirectory(prefix=_RELEASE_STAGING_PREFIX, dir=out_dir) as staging:
+            temporary = Path(staging) / release.name
+            _write_archive(temporary, [*members, (f"{base}.SHA256SUMS", checksum.encode())])
+            temporary.chmod(0o644)
+            with temporary.open("rb") as output:
+                os.fsync(output.fileno())
             try:
-                output.close()
-                _write_archive(temporary, [*members, (f"{base}.SHA256SUMS", checksum.encode())])
-                temporary.chmod(0o644)
-                temporary.replace(release)
+                os.link(temporary, release)  # Publication must never replace another candidate.
+            except FileExistsError:
+                if (release.is_symlink() or not release.is_file()
+                        or release.read_bytes() != temporary.read_bytes()):
+                    raise BuildRefused(f"conflicting release candidate already exists: {release}") from None
+            directory = os.open(out_dir, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(directory)
             finally:
-                temporary.unlink(missing_ok=True)
+                os.close(directory)
     return release
 
 
