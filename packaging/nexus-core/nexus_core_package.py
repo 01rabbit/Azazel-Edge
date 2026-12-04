@@ -56,16 +56,23 @@ five.
 from __future__ import annotations
 
 import argparse
+import io
 import gzip
 import hashlib
 import json
+import os
 import struct
 import subprocess
 import sys
 import tarfile
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable, Sequence
+
+from nexus_core_licenses import (
+    LicenseError, relative_path, release_notices, sha256, stage_locked_registry,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -272,9 +279,6 @@ def _binary_reports_bytes(binary: bytes, version: str, *, gateway: bool = False)
     archived, not whatever the build tree holds by then.
     """
 
-    import os
-    import tempfile
-
     with tempfile.TemporaryDirectory(prefix="azazel-nexus-core-") as scratch:
         copy = Path(scratch) / "azazel-edge-core"
         fd = os.open(copy, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o700)
@@ -455,7 +459,8 @@ def _write_archive(archive: Path, payload: Sequence[tuple[str, bytes]]) -> None:
     username would otherwise leak into a digest Nexus is about to compare.
     """
 
-    with gzip.GzipFile(filename="", mode="wb", fileobj=archive.open("wb"), mtime=0) as gz:
+    with (archive.open("wb") as output,
+          gzip.GzipFile(filename="", mode="wb", fileobj=output, mtime=0) as gz):
         with tarfile.open(fileobj=gz, mode="w", format=tarfile.PAX_FORMAT) as tar:
             for archive_path, data in sorted(payload, key=lambda pair: pair[0]):
                 info = tarfile.TarInfo(name=archive_path)
@@ -466,8 +471,6 @@ def _write_archive(archive: Path, payload: Sequence[tuple[str, bytes]]) -> None:
                 info.uname = ""
                 info.gname = ""
                 info.mode = 0o755 if archive_path.startswith("bin/") else 0o644
-                import io
-
                 tar.addfile(info, io.BytesIO(data))
 
 
@@ -593,8 +596,6 @@ def health_schema(binary: Path) -> dict:
 
 
 def _run_health(binary: Path, env_overrides: dict) -> dict:
-    import os
-
     env = dict(os.environ)
     env.update(env_overrides)
     try:
@@ -685,10 +686,108 @@ def write_contract(root: Path, out_dir: Path) -> list[Path]:
     return written
 
 
+
+def _fresh_release_checkout(root: Path, snapshot: Path) -> str:
+    git = ["git", "-C", str(root.resolve())]
+    commit = subprocess.check_output([*git, "rev-parse", "HEAD^{commit}"], text=True, timeout=30).strip()
+    git_archive = subprocess.check_output([*git, "archive", "--format=tar", commit], timeout=60)
+    with tarfile.open(fileobj=io.BytesIO(git_archive)) as tree:
+        seen = set()
+        for entry in tree:
+            relative = relative_path(entry.name)
+            if relative in seen or not (entry.isdir() or entry.isfile()):
+                raise BuildRefused(f"unsupported source snapshot member: {entry.name}")
+            seen.add(relative)
+            output = snapshot / relative
+            if entry.isdir():
+                output.mkdir(parents=True, exist_ok=True)
+            else:
+                output.parent.mkdir(parents=True, exist_ok=True)
+                source_file = tree.extractfile(entry)
+                assert source_file is not None
+                output.write_bytes(source_file.read())
+                output.chmod(entry.mode & 0o777)
+    target = snapshot / "rust/azazel-edge-core/target"
+    if target.exists():
+        raise BuildRefused("release source snapshot already contains a build target")
+    vendor = snapshot.parent / "vendor"
+    stage_locked_registry(snapshot, vendor)
+    cargo_home = snapshot.parent / "cargo-home"
+    cargo_home.mkdir()
+    env = {
+        name: value for name, value in os.environ.items()
+        if not name.startswith("CARGO_")
+        and name not in {"RUSTC", "RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER", "RUSTFLAGS"}
+    }
+    env.update(
+        CARGO_HOME=str(cargo_home),
+        CARGO_TARGET_DIR=str(target),
+        RUSTC="rustc",
+        RUSTC_WRAPPER="",
+        RUSTC_WORKSPACE_WRAPPER="",
+        CARGO_ENCODED_RUSTFLAGS=f"--remap-path-prefix={snapshot.parent}=/azazel-edge/build",
+    )
+    subprocess.run(
+        ["cargo", "build", "--offline", "--locked", "--release",
+         "--config", 'source.crates-io.replace-with="verified-release-inputs"',
+         "--config", "source.verified-release-inputs.directory=" + json.dumps(str(vendor)),
+         "--manifest-path", "rust/azazel-edge-core/Cargo.toml"],
+        cwd=snapshot, env=env, check=True, timeout=900,
+    )
+    return commit
+
+
+def build_release(
+    root: Path, out_dir: Path, *, architecture: str, gateway: bool = False
+) -> Path:
+    """Build a fresh Git snapshot and publish the self-contained release handoff."""
+    if out_dir.is_dir() and any(
+        not name.endswith(".release.tar.gz") for name in os.listdir(out_dir)
+    ):
+        raise BuildRefused("use a separate output directory for release handoffs")
+    with tempfile.TemporaryDirectory(prefix="azazel-edge-release-") as scratch:
+        stage = Path(scratch)
+        snapshot = stage / "source"
+        commit = _fresh_release_checkout(root, snapshot)
+        archive, manifest = build(snapshot, stage, architecture=architecture, gateway=gateway)
+        base = archive.name.removesuffix(".tar.gz")
+        companion = stage / f"{base}.licenses.tar.gz"
+        artifact_digest = json.loads(manifest.read_text(encoding="utf-8"))["digest"]
+        with tarfile.open(archive, mode="r:gz") as payload:
+            binary_file = payload.extractfile("bin/azazel-edge-core")
+            assert binary_file is not None
+            binary = binary_file.read()
+        notices = release_notices(
+            snapshot,
+            architecture=architecture,
+            archive=archive.name,
+            digest=artifact_digest.removeprefix("sha256:"),
+            binary=binary,
+            source_commit=commit,
+        )
+        _write_archive(companion, notices)
+        members = [(path.name, path.read_bytes()) for path in (archive, manifest, companion)]
+        checksum = "".join(f"{sha256(data)}  {name}\n" for name, data in members)
+        out_dir.mkdir(parents=True, exist_ok=True)
+        release = out_dir / f"{base}.release.tar.gz"
+        with tempfile.NamedTemporaryFile(dir=out_dir, delete=False) as output:
+            temporary = Path(output.name)
+            try:
+                output.close()
+                _write_archive(temporary, [*members, (f"{base}.SHA256SUMS", checksum.encode())])
+                temporary.chmod(0o644)
+                temporary.replace(release)
+            finally:
+                temporary.unlink(missing_ok=True)
+    return release
+
+
 def main(argv: Iterable[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--root", type=Path, default=ROOT)
-    parser.add_argument("--out", type=Path, default=ROOT / "dist" / "nexus-core")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--out", type=Path, help="legacy prebuilt payload and manifest output")
+    mode.add_argument("--release-out", type=Path, help="build Git HEAD and write a complete release handoff")
     parser.add_argument(
         "--emit-contract",
         action="store_true",
@@ -720,9 +819,15 @@ def main(argv: Iterable[str] | None = None) -> int:
                 "--architecture is required to build a package; it is checked "
                 "against the binary and never assumed"
             )
-        archive, manifest = build(args.root, args.out, architecture=args.architecture,
+        if args.release_out is not None:
+            print(build_release(args.root, args.release_out, architecture=args.architecture,
+                                gateway=args.gateway_observation))
+            return 0
+        out = args.out or ROOT / "dist" / "nexus-core"
+        archive, manifest = build(args.root, out, architecture=args.architecture,
                                   gateway=args.gateway_observation)
-    except BuildRefused as exc:
+    except (BuildRefused, LicenseError, OSError, ValueError, KeyError,
+            tarfile.TarError, subprocess.SubprocessError) as exc:
         print(f"refused: {exc}", file=sys.stderr)
         return 2
     print(archive)

@@ -1585,10 +1585,10 @@ jobs:
     # x86_64 and an arm64 runner: the packager runs the binary (--version,
     # --health), so it does not cross-package. On each runner the package of
     # that CPU must build with the CPU read from the binary's ELF header, the
-    # other CPU's name must be refused, and the packager and contract tests
-    # must run with the release binary present (never skip; the test-python
-    # job has no Rust build and skips them). Nothing is uploaded: a runner
-    # build is not a released artifact, and which build a consumer accepts is
+    # other CPU's name must be refused, and the packager, companion notices
+    # and contract tests must run with the release binary present (never skip;
+    # the test-python job has no Rust build and skips binary tests). Nothing
+    # is uploaded: a runner build is not a release, and which build a consumer accepts is
     # the consumer's pin.
     name: Nexus core package (${{ matrix.arch }})
     strategy:
@@ -1620,29 +1620,64 @@ jobs:
       - name: Build the release core
         run: |
           test "$(uname -m)" = "${{ matrix.arch }}"
+          cargo fetch --locked --manifest-path rust/azazel-edge-core/Cargo.toml
           cargo build --release --locked --manifest-path rust/azazel-edge-core/Cargo.toml
 
       - name: Packager and contract tests with the release binary
+        shell: bash
         run: |
+          set -o pipefail
           python -m pip install pytest
           python -m pytest -q -rs -p no:cacheprovider \
-            tests/test_nexus_core_package_v1.py tests/test_nexus_contract_export.py | tee nexus-core.log
+            tests/test_nexus_core_package_v1.py tests/test_nexus_contract_export.py \
+            tests/test_nexus_core_license_delivery.py | tee nexus-core.log
           grep -Eq "^[0-9]+ passed" nexus-core.log
           ! grep -Eq "skipped|failed|error" nexus-core.log
 
-      - name: Package this CPU, refuse the other CPU's name
+      - name: Verify the legacy outputs and the fresh locked release handoff
         run: |
           python packaging/nexus-core/nexus_core_package.py --gateway-observation --architecture "${{ matrix.arch }}" --out dist/nexus-core
+          python packaging/nexus-core/nexus_core_package.py --gateway-observation --architecture "${{ matrix.arch }}" --release-out dist/nexus-core-release
           python - <<'PY'
-          import json, pathlib, tomllib
+          import hashlib, json, pathlib, subprocess, tarfile, tomllib
           arch = "${{ matrix.arch }}"
-          with pathlib.Path("rust/azazel-edge-core/Cargo.toml").open("rb") as cargo:
-              version = tomllib.load(cargo)["package"]["version"]
-          m = json.loads(pathlib.Path(f"dist/nexus-core/azazel-edge-core-{version}-{arch}.manifest.json").read_text())
-          assert m["architecture"] == arch, m["architecture"]
-          assert m["elf"]["machine"] == {"x86_64": "EM_X86_64", "aarch64": "EM_AARCH64"}[arch], m["elf"]
-          assert m["artifact"] == f"azazel-edge-core-{version}-{arch}.tar.gz"
+          cargo = pathlib.Path("rust/azazel-edge-core/Cargo.lock").read_bytes()
+          with pathlib.Path("rust/azazel-edge-core/Cargo.toml").open("rb") as manifest:
+              version = tomllib.load(manifest)["package"]["version"]
+          stem = f"azazel-edge-core-{version}-{arch}"
+          legacy = pathlib.Path("dist/nexus-core")
+          releases = pathlib.Path("dist/nexus-core-release")
+          archive = releases / f"{stem}.release.tar.gz"
+          assert set(legacy.iterdir()) == {
+              legacy / f"{stem}.tar.gz", legacy / f"{stem}.manifest.json",
+              legacy / f"{stem}.manifest.json.sha256",
+          }
+          assert set(releases.iterdir()) == {archive}
+          subprocess.run([
+              "python", "packaging/nexus-core/nexus_core_acquire.py", str(archive),
+              hashlib.sha256(archive.read_bytes()).hexdigest(), "dist/nexus-core-acquired",
+          ], check=True)
+          staged = pathlib.Path("dist/nexus-core-acquired")
+          m = json.loads((staged / "edge-slot" / f"{stem}.manifest.json").read_text())
+          assert m["architecture"] == arch
+          assert m["elf"]["machine"] == {"x86_64": "EM_X86_64", "aarch64": "EM_AARCH64"}[arch]
+          assert m["artifact"] == f"{stem}.tar.gz"
           assert m["capabilities"] == ["gateway_observation_v1"]
+          with tarfile.open(staged / f"{stem}.licenses.tar.gz") as bundle:
+              notice = json.load(bundle.extractfile("NOTICE.json"))
+              assert notice["architecture"] == arch
+              assert notice["artifact"] == m["artifact"]
+              assert notice["artifact_sha256"] == m["digest"].removeprefix("sha256:")
+              assert notice["source_commit"] == subprocess.check_output(
+                  ["git", "rev-parse", "HEAD"], text=True
+              ).strip()
+              assert notice["cargo_lock_sha256"] == hashlib.sha256(cargo).hexdigest()
+              packages = tomllib.loads(cargo.decode())["package"]
+              expected = {(p["name"], p["version"], p["checksum"]) for p in packages if "source" in p}
+              assert {(p["name"], p["version"], p["sha256"]) for p in notice["crates"]} == expected
+              assert set(notice["files"]) == set(bundle.getnames()) - {"NOTICE.json"}
+              for name, digest in notice["files"].items():
+                  assert hashlib.sha256(bundle.extractfile(name).read()).hexdigest() == digest
           PY
           if python packaging/nexus-core/nexus_core_package.py --architecture "${{ matrix.other }}" --out dist/refused; then
             echo "packaged an ${{ matrix.arch }} binary under the ${{ matrix.other }} name" >&2

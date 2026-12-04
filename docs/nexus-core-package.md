@@ -10,8 +10,9 @@ and consumed by [Azazel-Nexus#44](https://github.com/01rabbit/Azazel-Nexus/issue
 Nexus does not change network configuration when it installs anything. **The
 existing Edge network installer is neither used nor ported here.** The
 packager takes an already-built binary and a fixed set of configuration files
-and writes one artifact plus a manifest. It configures no network, touches no
-interface, and installs nothing.
+and writes the legacy Nexus artifact and manifest. The separate release mode
+builds the committed source and creates a complete handoff archive with license
+notices. Packaging runs no network configuration.
 
 `tests/test_nexus_core_package_v1.py` asserts the packager references none of
 `installer/internal`, `nmcli`, `iptables` or `nft`.
@@ -204,6 +205,7 @@ manifest cannot reach a package without also reaching the contract.
 ## 7. Building it, one package per CPU
 
 ```sh
+cargo fetch --locked --manifest-path rust/azazel-edge-core/Cargo.toml
 cargo build --release --locked --manifest-path rust/azazel-edge-core/Cargo.toml
 python3 packaging/nexus-core/nexus_core_package.py --architecture "$(uname -m)" --out dist/nexus-core
 ```
@@ -238,6 +240,63 @@ the packager and contract tests to run with the release binary present and
 the other CPU's name to be refused. CI uploads nothing: a runner build is not
 a released artifact.
 
+### Distributing the package and notices
+
+Build the release from a reviewed commit with the native Rust toolchain.
+`--release-out` snapshots Git HEAD and compiles the exact committed source in
+a fresh directory. A local prebuilt binary and uncommitted changes are
+outside that input. Use the installed rustc component that provides the
+standard-library copyright and license files. The release mode checks the
+original registry archives against the committed lock, builds a private
+Cargo directory source from those verified bytes, and compiles offline using
+that source. It ignores Cargo's existing extracted source cache, Cargo
+environment overrides and custom rustc wrappers. Compiler source paths inside
+the private build directory map to a stable prefix for reproducible handoffs.
+The native tools found on the operator's PATH, their Rust toolchain installation,
+the linker and the build host remain trusted build inputs.
+
+```sh
+cargo fetch --locked --manifest-path rust/azazel-edge-core/Cargo.toml
+python3 packaging/nexus-core/nexus_core_package.py \
+  --gateway-observation --architecture "$(uname -m)" --release-out dist/nexus-core-release
+```
+
+Each successful release publishes one
+`azazel-edge-core-<version>-<arch>.release.tar.gz` atomically. It contains
+the strict Nexus payload and v2 manifest, the license companion and the
+SHA-256 checksum list. The legacy prebuilt command in §7 continues to emit
+its three original files to its own directory. Publish the outer release
+only through the approved release channel and record its SHA-256 in the
+authenticated distribution manifest.
+
+The companion copies Edge's license, the original notice texts from each
+checksum-verified Cargo lock package, and the active rustc component's
+standard-library notices. `NOTICE.json` binds the source commit, lock,
+toolchain version, architecture and notice files to the exact payload digest.
+Platform libraries and OS packages are reviewed with the platform distribution.
+
+For Nexus acquisition, take the outer SHA-256 from the approved distribution
+manifest. Run the safe acquisition command on Linux with a fresh destination
+in an existing directory.
+
+```sh
+python3 packaging/nexus-core/nexus_core_acquire.py \
+  "$edge_release" "$approved_edge_release_sha256" /path/to/new-edge-acquisition
+```
+
+The command verifies the pinned outer digest before reading the archive,
+requires the precise file set and compares each member hash. It stages the
+strict payload and v2 manifest in `edge-slot/` alongside the notice companion
+and checksums, then publishes that full directory in one atomic operation.
+An existing destination is refused. Put the approved detached signature
+in `edge-slot/` when required, and pass that directory to Nexus's
+`tools/build_offline_bundle.py --edge-package`. The current Nexus slot
+ingests the strict payload files. Convey the original Edge handoff archive
+beside the resulting Nexus offline archive so the recipient receives the
+corresponding notices, and record both archive digests in the approved
+distribution manifest.
+[Nexus offline runbook](https://github.com/01rabbit/Azazel-Nexus/blob/main/docs/hil-runbooks/offline-install.md)
+
 ### A local build that reproduces bit for bit
 
 The Debian 13 target, in a fixed Rust image, on each CPU natively (on Apple
@@ -246,15 +305,16 @@ Rosetta the x86_64 compiler is translated, the output is ordinary x86_64
 code):
 
 ```sh
-# in rust@sha256:09027f873d45b8ecd1dc86f1fa13b7a62b875c961f017a0e331267b350430137
-# (rust:1.99.1-trixie, rustc 1.99.1; the multi-CPU index, resolved per CPU),
-# with the tree copied to /work
-cargo build --release --locked --manifest-path rust/azazel-edge-core/Cargo.toml
-python3 packaging/nexus-core/nexus_core_package.py --architecture "$(uname -m)" --out /out
+# Use the reviewed Debian 13 Rust image that includes the standard-library
+# notice set, resolved by the image index digest for the target CPU.
+# Make the reviewed Git checkout available and record the index and platform digests.
+cargo fetch --locked --manifest-path rust/azazel-edge-core/Cargo.toml
+python3 packaging/nexus-core/nexus_core_package.py --architecture "$(uname -m)" --release-out /out
 ```
 
-Built this way from the same tree, independent fresh containers produced
-byte-identical binaries on each CPU (three aarch64 runs, two x86_64 runs), so
+An earlier payload-only build using
+`rust@sha256:09027f873d45b8ecd1dc86f1fa13b7a62b875c961f017a0e331267b350430137`
+(rustc 1.99.1 on Debian Trixie) produced byte-identical binaries on each CPU (three aarch64 runs, two x86_64 runs), so
 the package digest is a function of the tree and the toolchain, and a
 consumer can rebuild the artifact it pins. A digest still changes whenever
 the core's source, `config/redirect_policy.yaml`, `Cargo.lock` or the image
