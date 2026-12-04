@@ -1,5 +1,12 @@
 mod audit_chain;
 mod ingress;
+#[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+mod gateway;
+#[cfg(not(all(target_os = "linux", target_pointer_width = "64")))]
+mod gateway {
+    pub fn may_forward() -> bool { true }
+    pub fn tag(_: &mut serde_json::Value) {}
+}
 mod instance;
 mod confinement;
 mod live_origin;
@@ -1378,16 +1385,15 @@ fn process_start() -> u64 {
 }
 
 fn forward_stats_line(counts: ForwardCounts, since: u64) -> String {
-    format!(
-        "{}\n",
-        json!({
-            "schema": FORWARD_STATS_SCHEMA,
-            "dropped": counts.dropped,
-            "failed": counts.failed,
-            "sent": counts.sent,
-            "since": since,
-        })
-    )
+    let mut value = json!({
+        "schema": FORWARD_STATS_SCHEMA,
+        "dropped": counts.dropped,
+        "failed": counts.failed,
+        "sent": counts.sent,
+        "since": since,
+    });
+    gateway::tag(&mut value);
+    format!("{value}\n")
 }
 
 fn delivered_counts() -> Option<ForwardCounts> {
@@ -1487,6 +1493,9 @@ fn start_ai_forwarder(socket_path: String) -> SyncSender<Forward> {
 }
 
 fn deliver(socket_path: &str, line: &str) -> std::io::Result<()> {
+    if !gateway::may_forward() {
+        return Err(std::io::Error::other("gateway acquisition withdrawn"));
+    }
     let mut stream = UnixStream::connect(socket_path)?;
     stream.set_write_timeout(Some(AI_WRITE_TIMEOUT))?;
     stream.write_all(line.as_bytes())
@@ -1560,7 +1569,8 @@ fn process_value_with_span(cfg:&Config,parsed:&Value,span:Option<ingress::Ingres
 
     let decision = decide_defense(&normalized);
     let enforcement = maybe_enforce(&normalized, &decision, cfg);
-    let event = core_event(&normalized, &decision, &enforcement, cfg);
+    let mut event = core_event(&normalized, &decision, &enforcement, cfg);
+    gateway::tag(&mut event);
     if let Some(span)=span {live_origin::record_with_span(&event,span);}
     else {live_origin::record("decision_execution", &event);}
     if enforcement_evidence_due(&enforcement, cfg) {
@@ -1727,7 +1737,11 @@ fn emit_ingress_record(cfg: &Config, record: &Value) {
 /// `ingress_alert_backlog` summary is not forwarded.
 fn ingress_forward_line(record: &Value) -> Option<String> {
     match record.get("ingress_shed") {
-        Some(inner) if inner.is_object() => Some(format!("{}\n", inner)),
+        Some(inner) if inner.is_object() => {
+            let mut value = inner.clone();
+            gateway::tag(&mut value);
+            Some(format!("{value}\n"))
+        }
         _ => None,
     }
 }
@@ -1956,6 +1970,11 @@ fn health_report(cfg: &Config) -> Value {
     let healthy = observe_only(&checks);
     json!({
         "contract": HEALTH_CONTRACT,
+        "capabilities": if cfg!(all(target_os = "linux", target_pointer_width = "64")) {
+            &["gateway_observation_v1"][..]
+        } else {
+            &[][..]
+        },
         "capture_service": {
             "schema_version": "azazel-edge-core/capture-service/v1",
             "lock_file": "core-instance.lock", "lock_scope": "release-state-directory",
@@ -2014,6 +2033,70 @@ fn capture_origin_once<R: std::io::Read, W: Write>(reader: R, mut writer: W) -> 
     writer.write_all(&output).map_err(|_| "origin write".into())
 }
 
+#[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+fn run_gateway_core(mut cfg: Config) -> std::io::Result<()> {
+    use std::os::unix::fs::FileExt;
+
+    if cfg.defense_enforce || !cfg.defense_dry_run || cfg.defense_allow_high_impact_auto
+        || cfg.defense_enforce_level != "advisory" || cfg.from_start || !cfg.forward_ai
+    {
+        return Err(std::io::Error::other("gateway Core posture refused"));
+    }
+    cfg.forward_log = false;
+    cfg.event_stdout = StdoutMode::Off;
+    let _instance = instance::InstanceGuard::acquire(&cfg.defense_release_ledger_path, None)
+        .map_err(std::io::Error::other)?;
+    let (source, file) = gateway::Source::connect()?;
+    let metadata = file.metadata()?;
+    let mut final_byte = [b'\n'];
+    if metadata.len() > 0 {
+        file.read_exact_at(&mut final_byte, metadata.len() - 1)?;
+    }
+    let mut ingress = IngressReader::new(metadata.len(), IngressLimits::DECLARED);
+    ingress.bind_source(&metadata, final_byte[0] != b'\n');
+    stop_signal::install();
+    gateway::notify_ready()?;
+    process_start();
+    undelivered::start(std::path::PathBuf::from(&cfg.undelivered_spool_path), cfg.undelivered_spool_cap_bytes);
+    let mut reporter = ForwardReporter::new();
+
+    // Gateway observation never enters the legacy release-maintenance path.
+    let result = loop {
+        if stop_signal::requested() {
+            break Ok(());
+        }
+        if let Err(error) = source.current_file() {
+            break Err(error);
+        }
+        let report = ingress.poll(&source.eve, Instant::now(), |value| {
+            if value["in_iface"] == "br0" {
+                process_value(&cfg, value);
+            }
+        });
+        if report.stop == Some(ingress::PollStop::NoFile) {
+            break Err(std::io::Error::other("gateway bound source changed"));
+        }
+        for record in ingress.audit_records(Instant::now(), now_epoch()) {
+            emit_ingress_record(&cfg, &record);
+        }
+        reporter.tick(Instant::now(), || queue_forward_stats(&cfg.ai_socket_path));
+        if !report.budget_exhausted() {
+            sleep_unless_stopped(
+                Duration::from_millis(cfg.poll_ms.clamp(1, 200)),
+                STOP_CHECK_SLICE,
+                &stop_signal::requested,
+            );
+        }
+    };
+    if !drain_ai_forward(ai_forwarder(&cfg.ai_socket_path), SHUTDOWN_FORWARD_WAIT) {
+        eprintln!("gateway Core forwarder did not finish within the shutdown bound");
+    }
+    if !undelivered::stop(SHUTDOWN_FORWARD_WAIT) {
+        eprintln!("gateway Core undelivered accounting did not close cleanly");
+    }
+    result
+}
+
 fn main() {
     let raw_args: Vec<String> = env::args().collect();
     // First application operation: before config, subcommands, state or threads.
@@ -2021,6 +2104,21 @@ fn main() {
         Ok(value) => value,
         Err(error) => { eprintln!("{}", error); std::process::exit(3); }
     };
+    if origin_args.iter().skip(1).any(|arg| arg == "--gateway-source" || arg == "--gateway-core") {
+        #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+        let result = match origin_args.as_slice() {
+            [_, mode] if mode == "--gateway-source" => gateway::run_source(),
+            [_, mode] if mode == "--gateway-core" => run_gateway_core(load_config()),
+            _ => Err(std::io::Error::other("unexpected gateway arguments")),
+        };
+        #[cfg(not(all(target_os = "linux", target_pointer_width = "64")))]
+        let result: std::io::Result<()> = Err(std::io::Error::other("gateway operation requires 64-bit Linux"));
+        if let Err(error) = result {
+            eprintln!("gateway operation refused or withdrawn: {error}");
+            std::process::exit(2);
+        }
+        return;
+    }
     if origin_args.iter().any(|a| a == "--capture-origin-once") {
         if origin_args.len() != 2
             || capture_origin_once(std::io::stdin().lock(), std::io::stdout().lock()).is_err()

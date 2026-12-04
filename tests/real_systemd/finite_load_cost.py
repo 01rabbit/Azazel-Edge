@@ -752,11 +752,12 @@ class FiniteLoadCostLab(FiniteIngressLab):
                 )
                 receipt["first_write_before_ns"] = time.monotonic_ns()
                 origin = receipt["first_write_before_ns"]
+                origin_count = 0
                 for line in raw.splitlines(keepends=True):
                     event = json.loads(line)
                     nonalert = event["event_type"] != "alert"
                     deadline = origin + int(
-                        (receipt["nonalert_records"] + (1 if nonalert else 0))
+                        (receipt["nonalert_records"] - origin_count + (1 if nonalert else 0))
                         * 1e9
                         / 3000
                     )
@@ -765,6 +766,10 @@ class FiniteLoadCostLab(FiniteIngressLab):
                         time.sleep(delay)
                     if not nonalert and event["alert"]["signature_id"] == 90232001:
                         receipt["marker_one_before_ns"] = time.monotonic_ns()
+                        # The observed marker starts the measured interval.
+                        # Warmup scheduling delay must not shorten that interval.
+                        origin = receipt["marker_one_before_ns"]
+                        origin_count = receipt["nonalert_records"]
                     view = memoryview(line)
                     while view:
                         amount = os.write(fd, view)

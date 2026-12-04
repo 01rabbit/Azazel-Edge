@@ -1,0 +1,48 @@
+%YAML 1.1
+---
+vars:
+  address-groups:
+    HOME_NET: "[172.16.0.0/24]"
+    EXTERNAL_NET: "!$HOME_NET"
+
+runmode: workers
+af-packet:
+  - interface: br0
+    threads: 1
+    cluster-id: 91
+    cluster-type: cluster_flow
+    use-mmap: yes
+
+classification-file: /etc/suricata/classification.config
+app-layer:
+  protocols:
+    http:
+      enabled: yes
+    dns:
+      tcp:
+        enabled: yes
+      udp:
+        enabled: yes
+
+stats:
+  enabled: yes
+  interval: 5
+outputs:
+  - eve-log:
+      enabled: yes
+      filetype: regular
+      filename: eve.json
+      filemode: 640
+      types:
+        - alert
+        - stats:
+            totals: yes
+            threads: no
+
+logging:
+  default-log-level: warning
+  outputs:
+    - console:
+        enabled: yes
+unix-command:
+  enabled: no

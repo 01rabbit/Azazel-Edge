@@ -264,7 +264,7 @@ def _version(root: Path) -> str:
     raise BuildRefused(f"{cargo} declares no version")
 
 
-def _binary_reports_bytes(binary: bytes, version: str) -> None:
+def _binary_reports_bytes(binary: bytes, version: str, *, gateway: bool = False) -> None:
     """`_binary_reports` on a private copy of exactly these bytes.
 
     The copy is written to a fresh 0700 directory and removed afterwards, so
@@ -281,6 +281,11 @@ def _binary_reports_bytes(binary: bytes, version: str) -> None:
         with os.fdopen(fd, "wb") as stream:
             stream.write(binary)
         _binary_reports(copy, version)
+        if gateway:
+            health = _run_health(copy, OBSERVE_ONLY_ENV)
+            if (health["code"] != 0
+                    or health["report"].get("capabilities") != ["gateway_observation_v1"]):
+                raise BuildRefused("the payload does not report gateway_observation_v1")
 
 
 def _binary_reports(binary: Path, version: str) -> None:
@@ -308,7 +313,7 @@ def _binary_reports(binary: Path, version: str) -> None:
         )
 
 
-def build(root: Path, out_dir: Path, *, architecture: str) -> tuple[Path, Path]:
+def build(root: Path, out_dir: Path, *, architecture: str, gateway: bool = False) -> tuple[Path, Path]:
     """Write the package and its manifest for `architecture`. Returns both paths.
 
     `architecture` is required and checked against the binary's ELF header
@@ -319,7 +324,7 @@ def build(root: Path, out_dir: Path, *, architecture: str) -> tuple[Path, Path]:
     payload = _payload_bytes(root)
     binary = dict(payload)["bin/azazel-edge-core"]
     identity = binary_architecture(binary, architecture)
-    _binary_reports_bytes(binary, version)
+    _binary_reports_bytes(binary, version, gateway=gateway)
 
     components = [
         Component(path=archive_path, digest=_digest(data), size=len(data))
@@ -337,6 +342,7 @@ def build(root: Path, out_dir: Path, *, architecture: str) -> tuple[Path, Path]:
         artifact=archive.name,
         digest=_digest(archive.read_bytes()),
         components=[component.as_record() for component in components],
+        gateway=gateway,
     )
 
     manifest_path = out_dir / manifest_name(version, architecture)
@@ -366,6 +372,7 @@ def manifest_document(
     artifact: str,
     digest: str,
     components: list[dict],
+    gateway: bool = False,
 ) -> dict:
     """The manifest, as a document, separated from writing it.
 
@@ -376,6 +383,7 @@ def manifest_document(
     """
 
     return {
+        **({"capabilities": ["gateway_observation_v1"]} if gateway else {}),
         "contract": MANIFEST_CONTRACT,
         "package": PACKAGE_NAME,
         "version": version,
@@ -520,7 +528,7 @@ def key_paths(document: object, prefix: str = "") -> list[str]:
 def manifest_schema() -> dict:
     """The manifest's shape, derived from the function that writes manifests."""
 
-    document = manifest_document(
+    inputs = dict(
         version="0.0.0",
         architecture="x86_64",
         elf=ARCHITECTURES["x86_64"],
@@ -528,10 +536,13 @@ def manifest_schema() -> dict:
         digest=_SCHEMA_DIGEST,
         components=[Component(path="bin/placeholder", digest=_SCHEMA_DIGEST, size=0).as_record()],
     )
+    required = set(key_paths(manifest_document(**inputs)))
+    with_gateway = set(key_paths(manifest_document(**inputs, gateway=True)))
     return {
         "contract": SCHEMA_CONTRACT,
         "describes": MANIFEST_CONTRACT,
-        "keys": key_paths(document),
+        "keys": sorted(required),
+        "optional_keys": sorted(with_gateway - required),
     }
 
 
@@ -687,6 +698,8 @@ def main(argv: Iterable[str] | None = None) -> int:
         ),
     )
     parser.add_argument("--contract-dir", type=Path, default=CONTRACT_DIR)
+    parser.add_argument("--gateway-observation", action="store_true",
+                        help="declare verified gateway support in the package manifest")
     parser.add_argument(
         "--architecture",
         choices=sorted(ARCHITECTURES),
@@ -707,7 +720,8 @@ def main(argv: Iterable[str] | None = None) -> int:
                 "--architecture is required to build a package; it is checked "
                 "against the binary and never assumed"
             )
-        archive, manifest = build(args.root, args.out, architecture=args.architecture)
+        archive, manifest = build(args.root, args.out, architecture=args.architecture,
+                                  gateway=args.gateway_observation)
     except BuildRefused as exc:
         print(f"refused: {exc}", file=sys.stderr)
         return 2

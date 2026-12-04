@@ -20,6 +20,7 @@
     "the report's status is the healthy status"
   ],
   "keys": [
+    "capabilities",
     "capture_service.live_origin",
     "capture_service.lock_file",
     "capture_service.lock_scope",

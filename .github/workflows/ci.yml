@@ -1632,14 +1632,17 @@ jobs:
 
       - name: Package this CPU, refuse the other CPU's name
         run: |
-          python packaging/nexus-core/nexus_core_package.py --architecture "${{ matrix.arch }}" --out dist/nexus-core
+          python packaging/nexus-core/nexus_core_package.py --gateway-observation --architecture "${{ matrix.arch }}" --out dist/nexus-core
           python - <<'PY'
-          import json, pathlib
+          import json, pathlib, tomllib
           arch = "${{ matrix.arch }}"
-          m = json.loads(pathlib.Path(f"dist/nexus-core/azazel-edge-core-0.1.0-{arch}.manifest.json").read_text())
+          with pathlib.Path("rust/azazel-edge-core/Cargo.toml").open("rb") as cargo:
+              version = tomllib.load(cargo)["package"]["version"]
+          m = json.loads(pathlib.Path(f"dist/nexus-core/azazel-edge-core-{version}-{arch}.manifest.json").read_text())
           assert m["architecture"] == arch, m["architecture"]
           assert m["elf"]["machine"] == {"x86_64": "EM_X86_64", "aarch64": "EM_AARCH64"}[arch], m["elf"]
-          assert m["artifact"] == f"azazel-edge-core-0.1.0-{arch}.tar.gz"
+          assert m["artifact"] == f"azazel-edge-core-{version}-{arch}.tar.gz"
+          assert m["capabilities"] == ["gateway_observation_v1"]
           PY
           if python packaging/nexus-core/nexus_core_package.py --architecture "${{ matrix.other }}" --out dist/refused; then
             echo "packaged an ${{ matrix.arch }} binary under the ${{ matrix.other }} name" >&2

@@ -35,5 +35,8 @@
     "startup.observe_only_env.AZAZEL_DEFENSE_ENFORCE",
     "startup.observe_only_env.AZAZEL_DEFENSE_ENFORCE_LEVEL",
     "version"
+  ],
+  "optional_keys": [
+    "capabilities"
   ]
 }
