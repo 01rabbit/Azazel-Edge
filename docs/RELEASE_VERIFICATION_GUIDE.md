@@ -35,8 +35,12 @@ python3 tests/test_stardos_delivery.py "$artifact_dir/artifact.tar"
 
 Record the merge commit, Pages run and artifact ID, and the SHA-256 values of
 the installed and published pair. The regression tests execute the installer
-asset steps in a temporary directory. Historical release archives and the
-separate ICBM font have their own review scope.
+asset steps in a temporary directory. CI scans the source and Pages candidate
+archives for the retired ICBM filename and its exact bytes, including renamed
+copies. The EPD renderer and web preview use Stardos for all states. Upgrades
+use the Stardos pair regardless of whether a prior installation still has a
+local ICBM file. Historical release archives remain separate from this
+verification.
 
 ## Verify SBOM and dependency scan artifacts
 

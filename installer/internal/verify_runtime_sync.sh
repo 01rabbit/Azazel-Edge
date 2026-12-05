@@ -82,6 +82,7 @@ security/opencanary/opencanary.conf
 security/suricata/azazel-lite.rules
 config/soc_policy.yaml
 config/attack_mapping.yaml
+fonts/StardosStencil-OFL.txt
 bin/azazel-edge-scenario-replay
 bin/azazel-edge-dummy-eve
 bin/azazel-edge-audit-review

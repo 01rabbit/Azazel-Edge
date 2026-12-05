@@ -5416,7 +5416,7 @@ _EPD_REQUIRED_ICONS = (
     "danger.png",
     "skull.png",
 )
-_EPD_REQUIRED_FONTS = ("StardosStencilBold-9mzn.ttf", "icbmss20.ttf")
+_EPD_REQUIRED_FONTS = ("StardosStencilBold-9mzn.ttf",)
 
 
 def _epd_read_json(path: Path) -> Dict[str, Any]:

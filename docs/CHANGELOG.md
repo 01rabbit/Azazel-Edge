@@ -4,6 +4,10 @@ This file follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- Adopted Stardos Stencil Bold and its original OFL for all e-paper states,
+  with text fitted to the existing panel layout. Removed the inherited ICBM
+  font from new source and standalone installer deliveries.
+
 ### Added
 
 - AZ-06 activation/termination decision builders (Azazel-Deception#55;
