@@ -15,6 +15,29 @@ At minimum, verify:
 - `installer/internal/install_migrated_tools.sh`
 - `installer/internal/install_ai_runtime.sh`
 
+## Verify Stardos Stencil delivery
+
+The standalone installer copies `StardosStencilBold-9mzn.ttf` and
+`StardosStencil-OFL.txt` from the source `fonts/` directory to
+`/opt/azazel-edge/fonts/`. The Pages site publishes the same pair at
+`/Azazel-Edge/fonts/StardosStencilBold.ttf` and
+`/Azazel-Edge/fonts/StardosStencil-OFL.txt`, with the site assets sourced from
+`main:/docs`. The separate Nexus Core payload has no Stardos font.
+
+After the merged commit publishes, download the deployment's `github-pages`
+artifact using its exact Pages workflow run ID. The Pages font delivery workflow
+checks the same archive on successful deployments.
+
+```bash
+gh run download "$pages_run_id" -n github-pages -D "$artifact_dir"
+python3 tests/test_stardos_delivery.py "$artifact_dir/artifact.tar"
+```
+
+Record the merge commit, Pages run and artifact ID, and the SHA-256 values of
+the installed and published pair. The regression tests execute the installer
+asset steps in a temporary directory. Historical release archives and the
+separate ICBM font have their own review scope.
+
 ## Verify SBOM and dependency scan artifacts
 
 CI uploads:
