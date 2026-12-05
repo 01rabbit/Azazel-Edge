@@ -26,6 +26,13 @@ jobs:
         run: |
           python -m compileall -q py azazel_edge_web
 
+      - name: Verify the source archive and candidate Pages fonts
+        run: |
+          git archive --format=tar -o "$RUNNER_TEMP/edge-source.tar" HEAD
+          python3 tests/test_stardos_delivery.py --source-archive "$RUNNER_TEMP/edge-source.tar"
+          git archive --format=tar -o "$RUNNER_TEMP/edge-pages.tar" HEAD:docs
+          python3 tests/test_stardos_delivery.py "$RUNNER_TEMP/edge-pages.tar"
+
   test-python:
     name: Python tests
     # Keep the validated BPF lab toolchain; latest may select Ubuntu 26.04.

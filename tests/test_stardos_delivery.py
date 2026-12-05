@@ -1,10 +1,10 @@
 """Verify the exact Stardos v1.000 font and original OFL delivery pair."""
 
+import argparse
 import hashlib
 import os
 from pathlib import Path
 import subprocess
-import sys
 import tarfile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -12,6 +12,9 @@ FONT = "StardosStencilBold-9mzn.ttf"
 PAGES_FONT = "StardosStencilBold.ttf"
 NOTICE = "StardosStencil-OFL.txt"
 FONT_SHA256 = "77d4b32606cddd6b52ec5769812652604270e6b70173aa57600920e18cb9fd11"
+RETIRED_NAME = "icbmss20.ttf"
+RETIRED_SIZE = 16684
+RETIRED_SHA256 = "8e73f126b732e668173131d0da0fe337012521caba58b931ccdf863b1abb9fe6"
 NOTICE_SHA256 = "88d3abd47414e7912d0d2eb44ca89e0b1bd7c43cc2ebe58a8a75281ad75a0f60"
 
 
@@ -41,10 +44,26 @@ def test_stardos_standalone_installer_pair(tmp_path):
         check=True,
     )
     verify_pair(lambda name: (tmp_path / "fonts" / name).read_bytes(), FONT)
+    for path in tmp_path.rglob("*"):
+        if path.is_file():
+            reject_retired_font(path.name, path.stat().st_size, path.read_bytes)
 
 
-def verify_pages_artifact(archive):
+def reject_retired_font(name, size, read_bytes):
+    if Path(name).name.casefold() == RETIRED_NAME or (
+        size == RETIRED_SIZE and hashlib.sha256(read_bytes()).hexdigest() == RETIRED_SHA256
+    ):
+        raise ValueError(f"Retired ICBM font in delivery: {name}")
+
+
+def verify_font_archive(archive, source_archive=False):
     with tarfile.open(archive) as tar:
+        for member in tar.getmembers():
+            if member.isfile():
+                reject_retired_font(
+                    member.name, member.size, lambda: tar.extractfile(member).read()
+                )
+
         def read_bytes(name):
             member_path = f"fonts/{name}"
             matches = [
@@ -56,11 +75,13 @@ def verify_pages_artifact(archive):
             with tar.extractfile(matches[0]) as entry:
                 return entry.read()
 
-        verify_pair(read_bytes, PAGES_FONT)
+        verify_pair(read_bytes, FONT if source_archive else PAGES_FONT)
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        sys.exit(f"Usage: {sys.argv[0]} PATH_TO_PAGES_ARTIFACT_TAR")
-    verify_pages_artifact(sys.argv[1])
-    print("Pages artifact contains the exact Stardos v1.000 font and original OFL")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("archive", type=Path)
+    parser.add_argument("--source-archive", action="store_true", help="verify a Git source tar")
+    args = parser.parse_args()
+    verify_font_archive(args.archive, args.source_archive)
+    print("Archive contains the exact Stardos v1.000 font and original OFL and excludes ICBM")

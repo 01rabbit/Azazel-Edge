@@ -212,7 +212,6 @@ install -m 0644 "$REPO_ROOT/py/azazel_edge_epd_mode_refresh.py" /opt/azazel-edge
 echo "[7/16] Install assets"
 install -m 0644 "$REPO_ROOT/fonts/StardosStencil-OFL.txt" /opt/azazel-edge/fonts/StardosStencil-OFL.txt
 install -m 0644 "$REPO_ROOT/fonts/StardosStencilBold-9mzn.ttf" /opt/azazel-edge/fonts/StardosStencilBold-9mzn.ttf
-install -m 0644 "$REPO_ROOT/fonts/icbmss20.ttf" /opt/azazel-edge/fonts/icbmss20.ttf
 install -m 0644 "$REPO_ROOT/icons/epd/"*.png /opt/azazel-edge/icons/epd/
 install -m 0644 "$REPO_ROOT/images/"* /opt/azazel-edge/images/
 
