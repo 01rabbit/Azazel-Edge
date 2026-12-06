@@ -170,3 +170,39 @@ def test_json_loader_rejects_duplicates_and_non_finite_values(tmp_path):
         p.write_text(raw)
         with pytest.raises(BenefitInputError):
             _load(str(p))
+
+
+def test_omitted_goal_observation_cannot_manufacture_time_gain():
+    m = manifest()
+    o = observations(m)
+    del o["runs"][1]["protected_goal_seconds"]
+    with pytest.raises(BenefitInputError, match="missing protected goal observation"):
+        analyze(m, o)
+    # Explicit null remains valid only with verified common-horizon coverage.
+    o["runs"][1]["protected_goal_seconds"] = None
+    assert analyze(m, o)["time_gain_seconds"]["mean"] == 50
+    o["runs"][1]["horizon_verified"] = False
+    assert analyze(m, o)["measurement_gate"] == "inconclusive_missing_or_insufficient_pairs"
+
+
+def test_immediate_bounded_defense_strictly_beats_delaying_candidate():
+    m = manifest()
+    o = observations(m)
+    for r in o["runs"]:
+        r["protected_goal_seconds"] = None if r["assignment_id"].endswith("block") else 25
+    report = analyze(m, o)
+    assert report["time_gain_seconds"]["mean"] == -35
+    assert report["protected_goals_completed"] == {"block": 0, "candidate": 2}
+    assert report["measurement_gate"] == "protected_goal_regression"
+    assert report["claim_status"] == "mechanical_only"
+
+
+def test_negative_time_gain_with_equal_goal_counts_is_not_a_benefit():
+    m = manifest()
+    o = observations(m)
+    for r in o["runs"]:
+        r["protected_goal_seconds"] = 40 if r["assignment_id"].endswith("block") else 20
+    report = analyze(m, o)
+    assert report["time_gain_seconds"]["mean"] == -20
+    assert report["protected_goals_completed"] == {"block": 2, "candidate": 2}
+    assert report["measurement_gate"] == "practical_time_gain_not_demonstrated"
