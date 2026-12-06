@@ -140,7 +140,11 @@ def _receipt(raw: Mapping[str, Any], horizon: float) -> dict[str, float | bool |
     _digest(raw.get("evidence_sha256"))
     if raw["status"] != "complete" or raw.get("horizon_verified") is not True:
         return {"usable": False, "unsafe": unsafe, "status": raw["status"]}
-    goal = raw.get("protected_goal_seconds")
+    # Explicit null is administrative censoring; a missing field is not an
+    # observation of non-completion, even when horizon coverage is asserted.
+    if "protected_goal_seconds" not in raw:
+        raise BenefitInputError("missing protected goal observation")
+    goal = raw["protected_goal_seconds"]
     time = horizon if goal is None else _number(goal, maximum=horizon)
     latency = _number(raw.get("legitimate_latency_p95_ms"))
     transactions, errors = raw.get("legitimate_transactions"), raw.get("legitimate_errors")
