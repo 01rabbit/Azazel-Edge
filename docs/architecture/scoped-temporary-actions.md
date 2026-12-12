@@ -294,6 +294,19 @@ A redirect is executed only when all of these hold; otherwise it is refused
    trusted file (regular, owner root or the core's user, not group/world
    writable, ≤ 16 KiB). Missing → `decoy_separation_evidence_missing`;
    other boot, stale, wrong port, untrusted → their own reasons.
+
+   A deployment that writes the evidence as its own unprivileged account
+   (Nexus uses a dedicated account, since it allows no further root units)
+   names that one account in `AZAZEL_DECOY_EVIDENCE_OWNER`: an account name
+   (resolved once at start) or a numeric uid. The evidence may then also be
+   owned by that uid; every other check above is unchanged, and the
+   protected-flows declaration (§1.2) never accepts it. Unset, only root and
+   the core's user are trusted, as before. Set but empty, not a valid name
+   or uid, or naming an unknown account: every redirect is refused with
+   `decoy_separation_evidence_untrusted:owner_unresolved`. The startup
+   `azazel-edge-core safety:` line shows the result as
+   `decoy_evidence_owner=` `root_or_core_user`, `uid:<n>` or
+   `unresolved:<why>:redirect_refused`.
 3. **Reachability** — `nft redirect` in prerouting delivers traffic
    arriving on an interface to that interface's primary address, so the
    probe is a TCP connect to `<ingress interface IPv4>:<decoy port>` within
