@@ -231,13 +231,19 @@ pub struct ProtectedMatch {
 
 impl ProtectedSet {
     pub fn load(path: &str) -> Self {
+        Self::load_as(path, current_euid())
+    }
+
+    /// `load` with the core's user given, for tests. The declaration has no
+    /// additional owner: only root or the core's user may write it.
+    fn load_as(path: &str, euid: u32) -> Self {
         let source = Path::new(path);
         let meta = match fs::symlink_metadata(source) {
             Ok(meta) => meta,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return ProtectedSet::NotConfigured,
             Err(e) => return ProtectedSet::Invalid(format!("metadata:{e}")),
         };
-        if let Err(reason) = trusted_file(&meta, MAX_DECLARATION_BYTES) {
+        if let Err(reason) = trusted_file(&meta, MAX_DECLARATION_BYTES, euid, None) {
             return ProtectedSet::Invalid(reason);
         }
         let raw = match fs::read_to_string(source) {
@@ -363,16 +369,21 @@ extern "C" {
     fn geteuid() -> u32;
 }
 
+fn current_euid() -> u32 {
+    // SAFETY: geteuid has no preconditions.
+    unsafe { geteuid() }
+}
+
 /// A declaration or evidence file is trusted only as a regular file (not a
-/// symlink), owned by root or by this process's user, writable by no one
-/// else, and within its size bound.
-fn trusted_file(meta: &fs::Metadata, max_bytes: u64) -> Result<(), String> {
+/// symlink), owned by root, by this process's user (`euid`) or by the one
+/// `extra_owner` the caller allows, writable by no one else, and within its
+/// size bound.
+fn trusted_file(meta: &fs::Metadata, max_bytes: u64, euid: u32, extra_owner: Option<u32>) -> Result<(), String> {
     if meta.file_type().is_symlink() || !meta.is_file() {
         return Err("not_a_regular_file".to_string());
     }
-    // SAFETY: geteuid has no preconditions.
-    let euid = unsafe { geteuid() };
-    if meta.uid() != 0 && meta.uid() != euid {
+    let owner = meta.uid();
+    if owner != 0 && owner != euid && Some(owner) != extra_owner {
         return Err("untrusted_owner".to_string());
     }
     if meta.mode() & 0o022 != 0 {
@@ -382,6 +393,94 @@ fn trusted_file(meta: &fs::Metadata, max_bytes: u64) -> Result<(), String> {
         return Err("too_large".to_string());
     }
     Ok(())
+}
+
+/// The environment variable naming the one additional owner trusted for
+/// the decoy separation evidence (an account name or a numeric uid).
+pub const DECOY_EVIDENCE_OWNER_ENV: &str = "AZAZEL_DECOY_EVIDENCE_OWNER";
+
+/// Who, besides root and the core's own user, may own the decoy separation
+/// evidence. A deployment that writes the evidence as a dedicated
+/// unprivileged account names it here. It applies to that evidence only,
+/// never to the protected-flows declaration.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DecoyEvidenceOwner {
+    /// Not configured: root or the core's user only.
+    Unset,
+    Uid(u32),
+    /// Configured but not resolvable or not valid: every redirect is
+    /// refused (`decoy_separation_evidence_untrusted:owner_unresolved`).
+    Unresolved(&'static str),
+}
+
+impl DecoyEvidenceOwner {
+    /// Resolve the configured value once, at start. A numeric value is a
+    /// uid; anything else must be a valid account name known to the system.
+    pub fn resolve(raw: Option<&str>) -> Self {
+        Self::resolve_with(raw, lookup_account_uid)
+    }
+
+    fn resolve_with(raw: Option<&str>, lookup: impl Fn(&str) -> Option<u32>) -> Self {
+        let Some(raw) = raw else {
+            return DecoyEvidenceOwner::Unset;
+        };
+        let value = raw.trim();
+        if value.is_empty() {
+            return DecoyEvidenceOwner::Unresolved("empty");
+        }
+        if value.bytes().all(|b| b.is_ascii_digit()) {
+            return match value.parse::<u32>() {
+                // (uid_t)-1 is "no user", never an owner.
+                Ok(uid) if uid != u32::MAX => DecoyEvidenceOwner::Uid(uid),
+                _ => DecoyEvidenceOwner::Unresolved("invalid_uid"),
+            };
+        }
+        let name_ok = value.len() <= 32
+            && value.starts_with(|c: char| c.is_ascii_lowercase() || c == '_')
+            && value.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '_' | '-'));
+        if !name_ok {
+            return DecoyEvidenceOwner::Unresolved("invalid_name");
+        }
+        match lookup(value) {
+            Some(uid) if uid != u32::MAX => DecoyEvidenceOwner::Uid(uid),
+            _ => DecoyEvidenceOwner::Unresolved("unknown_account"),
+        }
+    }
+
+    /// For the startup safety line.
+    pub fn status(&self) -> String {
+        match self {
+            DecoyEvidenceOwner::Unset => "root_or_core_user".to_string(),
+            DecoyEvidenceOwner::Uid(uid) => format!("uid:{uid}"),
+            DecoyEvidenceOwner::Unresolved(why) => format!("unresolved:{why}:redirect_refused"),
+        }
+    }
+}
+
+/// The leading fields of `struct passwd`, the same on Linux and the BSDs.
+#[repr(C)]
+struct PasswdPrefix {
+    pw_name: *mut std::os::raw::c_char,
+    pw_passwd: *mut std::os::raw::c_char,
+    pw_uid: u32,
+}
+
+extern "C" {
+    fn getpwnam(name: *const std::os::raw::c_char) -> *mut PasswdPrefix;
+}
+
+/// The uid of a local account, read once at start (getpwnam is not
+/// reentrant; nothing else in the core calls it).
+fn lookup_account_uid(name: &str) -> Option<u32> {
+    let name = std::ffi::CString::new(name).ok()?;
+    // SAFETY: `name` is a valid NUL-terminated string; the result is
+    // either null or points to a static passwd record, read immediately.
+    let entry = unsafe { getpwnam(name.as_ptr()) };
+    if entry.is_null() {
+        return None;
+    }
+    // SAFETY: non-null, as returned by getpwnam; only the prefix is read.
+    Some(unsafe { (*entry).pw_uid })
 }
 
 // -- decoy redirect preconditions -----------------------------------------
@@ -422,12 +521,40 @@ struct PathCheck {
 /// The separation evidence: written by the deployment that set the decoy up
 /// (for example Nexus, after placing it in its own network namespace), for
 /// this boot, naming the decoy port, recent. Any doubt is a refusal.
-pub fn check_decoy_evidence(path: &str, max_age_sec: u64, port: u16, iface: &str, now_epoch: f64, boot_id: &str) -> Result<(), String> {
+pub fn check_decoy_evidence(
+    path: &str,
+    owner: &DecoyEvidenceOwner,
+    max_age_sec: u64,
+    port: u16,
+    iface: &str,
+    now_epoch: f64,
+    boot_id: &str,
+) -> Result<(), String> {
+    check_decoy_evidence_as(path, owner, current_euid(), max_age_sec, port, iface, now_epoch, boot_id)
+}
+
+/// `check_decoy_evidence` with the core's user given, for tests.
+#[allow(clippy::too_many_arguments)]
+fn check_decoy_evidence_as(
+    path: &str,
+    owner: &DecoyEvidenceOwner,
+    euid: u32,
+    max_age_sec: u64,
+    port: u16,
+    iface: &str,
+    now_epoch: f64,
+    boot_id: &str,
+) -> Result<(), String> {
     if path.is_empty() {
         return Err("decoy_separation_evidence_not_configured".to_string());
     }
     let meta = fs::symlink_metadata(path).map_err(|_| "decoy_separation_evidence_missing".to_string())?;
-    trusted_file(&meta, MAX_EVIDENCE_BYTES).map_err(|r| format!("decoy_separation_evidence_untrusted:{r}"))?;
+    let extra_owner = match owner {
+        DecoyEvidenceOwner::Unset => None,
+        DecoyEvidenceOwner::Uid(uid) => Some(*uid),
+        DecoyEvidenceOwner::Unresolved(_) => return Err("decoy_separation_evidence_untrusted:owner_unresolved".to_string()),
+    };
+    trusted_file(&meta, MAX_EVIDENCE_BYTES, euid, extra_owner).map_err(|r| format!("decoy_separation_evidence_untrusted:{r}"))?;
     let raw = fs::read_to_string(path).map_err(|_| "decoy_separation_evidence_unreadable".to_string())?;
     let evidence: DecoyEvidence =
         serde_json::from_str(&raw).map_err(|_| "decoy_separation_evidence_invalid".to_string())?;
@@ -723,22 +850,22 @@ mod tests {
         let good = json!({"schema": DECOY_EVIDENCE_SCHEMA, "boot_id": "abc-1", "observed_epoch": now - 10.0, "separation": "network_namespace", "decoy_ports": [12222], "ingress_interface": "lan0",
             "ingress_path_check": {"result": "reachable", "checked_epoch": now - 5.0, "via_interface": "lan0", "decoy_ports": [12222]}});
         let path = write_evidence(&dir, &good);
-        assert_eq!(check_decoy_evidence(&path, 600, 12222, "lan0", now, "abc-1"), Ok(()));
-        assert_eq!(check_decoy_evidence(&path, 600, 12222, "lan0", now, "abc-2"), Err("decoy_separation_evidence_other_boot".to_string()));
-        assert_eq!(check_decoy_evidence(&path, 600, 18080, "lan0", now, "abc-1"), Err("decoy_port_not_in_evidence".to_string()));
-        assert_eq!(check_decoy_evidence(&path, 5, 12222, "lan0", now, "abc-1"), Err("decoy_separation_evidence_stale".to_string()));
+        assert_eq!(check_decoy_evidence(&path, &DecoyEvidenceOwner::Unset, 600, 12222, "lan0", now, "abc-1"), Ok(()));
+        assert_eq!(check_decoy_evidence(&path, &DecoyEvidenceOwner::Unset, 600, 12222, "lan0", now, "abc-2"), Err("decoy_separation_evidence_other_boot".to_string()));
+        assert_eq!(check_decoy_evidence(&path, &DecoyEvidenceOwner::Unset, 600, 18080, "lan0", now, "abc-1"), Err("decoy_port_not_in_evidence".to_string()));
+        assert_eq!(check_decoy_evidence(&path, &DecoyEvidenceOwner::Unset, 5, 12222, "lan0", now, "abc-1"), Err("decoy_separation_evidence_stale".to_string()));
         // The policy cannot raise the age bound past the Edge constant.
         let mut old = good.clone();
         old["observed_epoch"] = json!(now - 7200.0);
         let path = write_evidence(&dir, &old);
-        assert_eq!(check_decoy_evidence(&path, 999_999, 12222, "lan0", now, "abc-1"), Err("decoy_separation_evidence_stale".to_string()));
+        assert_eq!(check_decoy_evidence(&path, &DecoyEvidenceOwner::Unset, 999_999, 12222, "lan0", now, "abc-1"), Err("decoy_separation_evidence_stale".to_string()));
         let mut none = good.clone();
         none["separation"] = json!("same_host");
         let path = write_evidence(&dir, &none);
-        assert_eq!(check_decoy_evidence(&path, 600, 12222, "lan0", now, "abc-1"), Err("decoy_separation_not_established".to_string()));
-        assert_eq!(check_decoy_evidence("", 600, 12222, "lan0", now, "abc-1"), Err("decoy_separation_evidence_not_configured".to_string()));
+        assert_eq!(check_decoy_evidence(&path, &DecoyEvidenceOwner::Unset, 600, 12222, "lan0", now, "abc-1"), Err("decoy_separation_not_established".to_string()));
+        assert_eq!(check_decoy_evidence("", &DecoyEvidenceOwner::Unset, 600, 12222, "lan0", now, "abc-1"), Err("decoy_separation_evidence_not_configured".to_string()));
         assert_eq!(
-            check_decoy_evidence(&dir.join("absent.json").to_string_lossy(), 600, 12222, "lan0", now, "abc-1"),
+            check_decoy_evidence(&dir.join("absent.json").to_string_lossy(), &DecoyEvidenceOwner::Unset, 600, 12222, "lan0", now, "abc-1"),
             Err("decoy_separation_evidence_missing".to_string())
         );
         // The real ingress path must have been checked, for this interface
@@ -753,19 +880,89 @@ mod tests {
             let mut body = good.clone();
             body["ingress_path_check"] = patch;
             let path = write_evidence(&dir, &body);
-            assert_eq!(check_decoy_evidence(&path, 600, 12222, "lan0", now, "abc-1"), Err(reason.to_string()));
+            assert_eq!(check_decoy_evidence(&path, &DecoyEvidenceOwner::Unset, 600, 12222, "lan0", now, "abc-1"), Err(reason.to_string()));
         }
         // Evidence for another ingress interface does not count here.
         let path = write_evidence(&dir, &good);
-        assert_eq!(check_decoy_evidence(&path, 600, 12222, "wan0", now, "abc-1"), Err("decoy_evidence_other_interface".to_string()));
+        assert_eq!(check_decoy_evidence(&path, &DecoyEvidenceOwner::Unset, 600, 12222, "wan0", now, "abc-1"), Err("decoy_evidence_other_interface".to_string()));
         // A world-writable evidence file is not trusted.
         use std::os::unix::fs::PermissionsExt;
         let path = write_evidence(&dir, &good);
         fs::set_permissions(&path, fs::Permissions::from_mode(0o666)).unwrap();
         assert_eq!(
-            check_decoy_evidence(&path, 600, 12222, "lan0", now, "abc-1"),
+            check_decoy_evidence(&path, &DecoyEvidenceOwner::Unset, 600, 12222, "lan0", now, "abc-1"),
             Err("decoy_separation_evidence_untrusted:group_or_world_writable".to_string())
         );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_decoy_evidence_owner_resolves_from_a_uid_or_a_known_account_and_fails_closed_otherwise() {
+        let lookup = |name: &str| (name == "azdecoyproof").then_some(1234);
+        assert_eq!(DecoyEvidenceOwner::resolve_with(None, lookup), DecoyEvidenceOwner::Unset);
+        assert_eq!(DecoyEvidenceOwner::resolve_with(Some("990"), lookup), DecoyEvidenceOwner::Uid(990));
+        assert_eq!(DecoyEvidenceOwner::resolve_with(Some(" azdecoyproof "), lookup), DecoyEvidenceOwner::Uid(1234));
+        assert_eq!(DecoyEvidenceOwner::resolve_with(Some(""), lookup), DecoyEvidenceOwner::Unresolved("empty"));
+        assert_eq!(DecoyEvidenceOwner::resolve_with(Some("nosuchuser"), lookup), DecoyEvidenceOwner::Unresolved("unknown_account"));
+        assert_eq!(DecoyEvidenceOwner::resolve_with(Some("4294967295"), lookup), DecoyEvidenceOwner::Unresolved("invalid_uid"));
+        assert_eq!(DecoyEvidenceOwner::resolve_with(Some("99999999999"), lookup), DecoyEvidenceOwner::Unresolved("invalid_uid"));
+        assert_eq!(DecoyEvidenceOwner::resolve_with(Some("-5"), lookup), DecoyEvidenceOwner::Unresolved("invalid_name"));
+        assert_eq!(DecoyEvidenceOwner::resolve_with(Some("Az Decoy"), lookup), DecoyEvidenceOwner::Unresolved("invalid_name"));
+        // The real account database: root is uid 0 everywhere.
+        assert_eq!(DecoyEvidenceOwner::resolve(Some("root")), DecoyEvidenceOwner::Uid(0));
+        assert_eq!(DecoyEvidenceOwner::resolve(Some("az-no-such-account-x")), DecoyEvidenceOwner::Unresolved("unknown_account"));
+        assert_eq!(DecoyEvidenceOwner::Unset.status(), "root_or_core_user");
+        assert_eq!(DecoyEvidenceOwner::Uid(1234).status(), "uid:1234");
+        assert_eq!(DecoyEvidenceOwner::Unresolved("unknown_account").status(), "unresolved:unknown_account:redirect_refused");
+    }
+
+    #[test]
+    fn only_the_decoy_evidence_accepts_the_configured_additional_owner() {
+        // The files below are owned by the test's user; the core is made to
+        // run as another user, so that owner is foreign unless configured.
+        let dir = evidence_dir("owner");
+        let now = 1_800_000_000.0;
+        let good = json!({"schema": DECOY_EVIDENCE_SCHEMA, "boot_id": "abc-1", "observed_epoch": now - 10.0, "separation": "network_namespace", "decoy_ports": [12222], "ingress_interface": "lan0",
+            "ingress_path_check": {"result": "reachable", "checked_epoch": now - 5.0, "via_interface": "lan0", "decoy_ports": [12222]}});
+        let path = write_evidence(&dir, &good);
+        let file_uid = fs::symlink_metadata(&path).unwrap().uid();
+        if file_uid == 0 {
+            // Running as root: root is always trusted, nothing to show.
+            let _ = fs::remove_dir_all(&dir);
+            return;
+        }
+        let core_euid = file_uid.wrapping_add(1);
+        let check = |owner: &DecoyEvidenceOwner| check_decoy_evidence_as(&path, owner, core_euid, 600, 12222, "lan0", now, "abc-1");
+        // Unset: as before, root or the core's user only.
+        assert_eq!(check(&DecoyEvidenceOwner::Unset), Err("decoy_separation_evidence_untrusted:untrusted_owner".to_string()));
+        // The configured owner matches the file's owner.
+        assert_eq!(check(&DecoyEvidenceOwner::Uid(file_uid)), Ok(()));
+        // Another uid is configured.
+        assert_eq!(check(&DecoyEvidenceOwner::Uid(file_uid.wrapping_add(2))), Err("decoy_separation_evidence_untrusted:untrusted_owner".to_string()));
+        // Configured but unresolved: refused, even for a file root or the
+        // core's own user would be trusted for.
+        assert_eq!(check(&DecoyEvidenceOwner::Unresolved("unknown_account")), Err("decoy_separation_evidence_untrusted:owner_unresolved".to_string()));
+        assert_eq!(
+            check_decoy_evidence_as(&path, &DecoyEvidenceOwner::Unresolved("empty"), file_uid, 600, 12222, "lan0", now, "abc-1"),
+            Err("decoy_separation_evidence_untrusted:owner_unresolved".to_string())
+        );
+        // The other checks still hold for the configured owner's file.
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o620)).unwrap();
+        assert_eq!(check(&DecoyEvidenceOwner::Uid(file_uid)), Err("decoy_separation_evidence_untrusted:group_or_world_writable".to_string()));
+        let path = write_evidence(&dir, &json!({"schema": "other/v1"}));
+        assert_eq!(
+            check_decoy_evidence_as(&path, &DecoyEvidenceOwner::Uid(file_uid), core_euid, 600, 12222, "lan0", now, "abc-1"),
+            Err("decoy_separation_evidence_invalid".to_string())
+        );
+        // The protected-flows declaration owned by the same user is not
+        // trusted: the additional owner never applies to it.
+        let flows = dir.join("protected-flows.yaml");
+        fs::write(&flows, "protected_flows: {version: 1, entries: [{name: m, role: management, network: 10.0.0.1}]}").unwrap();
+        fs::set_permissions(&flows, fs::Permissions::from_mode(0o600)).unwrap();
+        let flows = flows.to_string_lossy().into_owned();
+        assert_eq!(ProtectedSet::load_as(&flows, core_euid).status(), "invalid:untrusted_owner");
+        assert!(matches!(ProtectedSet::load_as(&flows, file_uid), ProtectedSet::Loaded(..)));
         let _ = fs::remove_dir_all(&dir);
     }
 

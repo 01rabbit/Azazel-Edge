@@ -71,6 +71,9 @@ struct Config {
     redirect_policy_path: String,
     redirect_policy: Option<RedirectPolicyConfig>,
     redirect_policy_source: String,
+    /// The one additional owner trusted for the decoy separation evidence
+    /// (`AZAZEL_DECOY_EVIDENCE_OWNER`), resolved once at start.
+    decoy_evidence_owner: safety::DecoyEvidenceOwner,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -356,6 +359,7 @@ fn load_config() -> Config {
         redirect_policy_path,
         redirect_policy,
         redirect_policy_source,
+        decoy_evidence_owner: safety::DecoyEvidenceOwner::resolve(env::var(safety::DECOY_EVIDENCE_OWNER_ENV).ok().as_deref()),
     }
 }
 
@@ -887,7 +891,7 @@ fn execution_safety_refusal(ev: &NormalizedEvent, action: &str, decoy_port: u16,
             Some(policy) => (policy.decoy_separation_evidence_path.as_str(), policy.decoy_evidence_max_age_sec),
             None => ("", 0),
         };
-        safety::check_decoy_evidence(path, max_age, decoy_port, &cfg.defense_iface, now.wall_epoch, now.boot_id.as_deref().unwrap_or(""))?;
+        safety::check_decoy_evidence(path, &cfg.decoy_evidence_owner, max_age, decoy_port, &cfg.defense_iface, now.wall_epoch, now.boot_id.as_deref().unwrap_or(""))?;
         safety::decoy_reachable(&cfg.defense_iface, decoy_port)?;
         // Releasing a redirect ends the connections it redirected through
         // conntrack; without the tool a redirect could not be fully undone.
@@ -2214,7 +2218,7 @@ fn main() {
     );
 
     eprintln!(
-        "azazel-edge-core safety: protected_flows={} ({}), lease_ttl_sec={} ({}, Edge max {}), max_extensions={}, max_cumulative_sec={}, max_held_leases={}, isolate_automatic=false",
+        "azazel-edge-core safety: protected_flows={} ({}), lease_ttl_sec={} ({}, Edge max {}), max_extensions={}, max_cumulative_sec={}, max_held_leases={}, decoy_evidence_owner={}, isolate_automatic=false",
         cfg.protected.status(),
         cfg.protected_flows_path,
         cfg.defense_action_ttl_sec,
@@ -2223,6 +2227,7 @@ fn main() {
         release::MAX_LEASE_EXTENSIONS,
         release::MAX_CUMULATIVE_LEASE_SEC,
         release::MAX_ACTIVE_LEASES,
+        cfg.decoy_evidence_owner.status(),
     );
 
     // A restart grants nothing: a lease still `prepared` was being applied
@@ -3042,6 +3047,7 @@ mod tests {
         redirect_policy_path: "config/redirect_policy.yaml".to_string(),
         redirect_policy: None,
         redirect_policy_source: "env_honeypot_fallback".to_string(),
+        decoy_evidence_owner: safety::DecoyEvidenceOwner::Unset,
     }
 }
 
