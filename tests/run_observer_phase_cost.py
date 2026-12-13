@@ -204,12 +204,74 @@ def stage(fixture, *, run_id, arm_id):
     )
 
 
+STARTUP_CURSORS = 2
+
+
+def _observer_rows(trace_path):
+    try:
+        raw = Path(trace_path).read_bytes()
+    except FileNotFoundError:
+        return []
+    return [json.loads(line) for line in raw.split(b"\n")[:-1]]
+
+
+def observer_live_loop_entered(trace_path):
+    """True once the observer has finished startup recovery.
+
+    The live loop takes its first telemetry sample before reading any input,
+    so an observation_sample call in the trace means later input reaches
+    observe_input instead of being discarded as restart backlog.
+    """
+    return any(
+        (row.get("data") or {}).get("phase") == "observation_sample"
+        for row in _observer_rows(trace_path)
+    )
+
+
+def observer_journal_commit_returned(trace_path):
+    """True once the newest journal append's fsync has returned in the trace.
+
+    The lab sees a cursor as soon as the observer writes it, before the
+    observer calls or finishes fsync on it.
+    """
+    appends, synced = [], set()
+    for row in _observer_rows(trace_path):
+        data = row.get("data") or {}
+        if row.get("kind") == "intent" and data.get("phase") == "journal_append":
+            appends.append(data["span_id"])
+        elif (
+            row.get("kind") == "span"
+            and data.get("phase") == "journal_fsync"
+            and data.get("outcome") == "returned"
+        ):
+            synced.add(data.get("parent_id"))
+    return bool(appends) and appends[-1] in synced
+
+
 class ObservedProcess:
-    def __init__(self, process, recorder):
+    def __init__(self, process, recorder, trace_path=None, settle=None):
         self.process, self.recorder = process, recorder
+        self.trace_path, self.settle = trace_path, settle
 
     def __getattr__(self, name):
         return getattr(self.process, name)
+
+    def kill(self):
+        """The planned fault lands after the committed cursor's fsync returned.
+
+        Killing inside that fsync leaves a prefix the functional phase gate
+        rightly refuses. The wait is bounded and not recorded as harness cost.
+        """
+        if (
+            self.trace_path is None
+            or self.settle is None
+            or self.process.poll() is not None
+        ):
+            return self.process.kill()
+        try:
+            self.settle(lambda: observer_journal_commit_returned(self.trace_path))
+        finally:
+            self.process.kill()
 
     def wait(self, *args, **kwargs):
         return self.recorder.call(
@@ -240,6 +302,7 @@ def instrumented_arm(*, run_id, arm_id):
         original.events,
     )
     saved_subprocess = original.subprocess
+    saved_wait_observer = original.wait_observer
     run_module = sys.modules[saved_run.__module__]
     with ExitStack() as stack:
 
@@ -292,7 +355,20 @@ def instrumented_arm(*, run_id, arm_id):
 
         def observer_popen(argv, *args, **kwargs):
             process = saved_subprocess.Popen(command(argv, "observer"), *args, **kwargs)
-            return ObservedProcess(process, state["controller"])
+            return ObservedProcess(
+                process,
+                state["controller"],
+                trace_path=state["staged"]["traces"]["observer"],
+                settle=saved_wait,
+            )
+
+        def wait_observer(observer, f, expected_cursors):
+            saved_wait_observer(observer, f, expected_cursors)
+            if expected_cursors == STARTUP_CURSORS:
+                # Startup cursors are durable before recovery ends; input sent
+                # then is discarded as restart backlog, never observed.
+                trace = state["staged"]["traces"]["observer"]
+                saved_wait(lambda: observer_live_loop_entered(trace))
 
         def store(root):
             if state["store_calls"] == 0:
@@ -331,6 +407,7 @@ def instrumented_arm(*, run_id, arm_id):
             store_bytes=store,
             wait=wait,
             events=events,
+            wait_observer=wait_observer,
         ).items():
             stack.enter_context(patch.object(original, name, replacement))
         normal = False
