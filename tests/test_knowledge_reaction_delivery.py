@@ -1,0 +1,43 @@
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
+from unittest.mock import patch
+
+from azazel_edge.integrations.reaction_delivery import ReactionDelivery
+
+
+def test_worker_outage_does_not_block_producer_and_recovery_posts_next_line():
+    sender = ReactionDelivery("knowledge.invalid", "synthetic", capacity=1)
+    entered, release = Event(), Event()
+
+    def unavailable(*args, **kwargs):
+        entered.set()
+        assert release.wait(3)
+        raise TimeoutError
+
+    with patch("azazel_edge.integrations.reaction_delivery.HTTPSConnection") as factory:
+        connection = factory.return_value
+        connection.request.side_effect = unavailable
+        assert sender.offer(b'{"id":1}\n')
+        with ThreadPoolExecutor(max_workers=1) as worker:
+            attempt = worker.submit(sender.drain_one)
+            assert entered.wait(3)
+            try:
+                assert sender.offer(b'{"id":2}\n')
+                assert not sender.offer(b'{"id":3}\n')
+            finally:
+                release.set()
+            assert attempt.result()
+        connection.request.side_effect = None
+        connection.getresponse.return_value.status = 202
+        assert sender.drain_one()
+        assert connection.request.call_args.args == ("POST", "/v1/reactions")
+        assert connection.request.call_args.kwargs["body"] == b'{"id":2}\n'
+        assert not sender.drain_one()
+        assert sender.stats() == {"pending": 0, "overflow": 1, "delivery_failed": 1, "accepted": 1}
+
+
+def test_rejects_multiline_and_oversize_payloads():
+    sender = ReactionDelivery("knowledge.invalid", "synthetic")
+    for line in (b"", b"{}", b"{}\n{}\n", b"x" * 16384 + b"\n"):
+        assert not sender.offer(line)
+    assert sender.stats() == {"pending": 0, "invalid": 4}
