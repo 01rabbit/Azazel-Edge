@@ -2862,6 +2862,19 @@ mod tests {
             .is_empty());
     }
 
+    #[test]
+    fn normalized_alert_preserves_only_positive_integer_flow_ids() {
+        let mut alert = json!({"event_type": "alert", "alert": {}});
+        for invalid in [Value::Null, json!(0), json!(-1), json!("1"), json!(true)] {
+            alert["flow_id"] = invalid;
+            let normalized = serde_json::to_value(build_normalized_event(&alert).unwrap()).unwrap();
+            assert!(normalized.get("flow_id").is_none());
+        }
+        alert["flow_id"] = json!(u64::MAX);
+        let normalized = serde_json::to_value(build_normalized_event(&alert).unwrap()).unwrap();
+        assert_eq!(normalized["flow_id"].as_u64(), Some(u64::MAX));
+    }
+
     fn sample_event() -> NormalizedEvent {
         NormalizedEvent {
             flow_id: None,
