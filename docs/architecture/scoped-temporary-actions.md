@@ -314,6 +314,20 @@ A redirect is executed only when all of these hold; otherwise it is refused
    only is not reached there: `decoy_unreachable` (no IPv4 on the interface:
    `decoy_ingress_interface_has_no_ipv4`).
 
+   A deployment may drop every contact with the decoy that did not arrive
+   through the redirect (a rule like `ct status & dnat != dnat drop` on the
+   decoy ports; Nexus has one). The probe above is such a contact, so it is
+   always refused there. That deployment sets
+   `AZAZEL_DECOY_REACHABILITY=evidence`: the probe is skipped and the
+   evidence's `ingress_path_check` (step 2: this boot's, fresh, the same
+   interface and port, `reachable`) is the only proof that the decoy
+   answers. Edge then knows no more than that check says, so its strength is
+   the deployment's to state. Unset or `probe`: the probe, as before. Any
+   other value (empty included): every redirect is refused with
+   `decoy_reachability_mode_invalid`. The startup `azazel-edge-core safety:`
+   line shows `decoy_reachability=` `probe`, `evidence` or
+   `invalid:<why>:redirect_refused`.
+
 **Release of a redirect.** Deleting the rule stops new connections from
 being redirected, but connections it already redirected keep their NAT
 binding in connection tracking and would stay on the decoy. So the rule also

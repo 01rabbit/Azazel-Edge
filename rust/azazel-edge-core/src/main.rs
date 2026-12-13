@@ -74,6 +74,9 @@ struct Config {
     /// The one additional owner trusted for the decoy separation evidence
     /// (`AZAZEL_DECOY_EVIDENCE_OWNER`), resolved once at start.
     decoy_evidence_owner: safety::DecoyEvidenceOwner,
+    /// How the decoy's reachability is established before a redirect
+    /// (`AZAZEL_DECOY_REACHABILITY`), read once at start.
+    decoy_reachability: safety::DecoyReachability,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -360,6 +363,7 @@ fn load_config() -> Config {
         redirect_policy,
         redirect_policy_source,
         decoy_evidence_owner: safety::DecoyEvidenceOwner::resolve(env::var(safety::DECOY_EVIDENCE_OWNER_ENV).ok().as_deref()),
+        decoy_reachability: safety::DecoyReachability::resolve(env::var(safety::DECOY_REACHABILITY_ENV).ok().as_deref()),
     }
 }
 
@@ -892,7 +896,7 @@ fn execution_safety_refusal(ev: &NormalizedEvent, action: &str, decoy_port: u16,
             None => ("", 0),
         };
         safety::check_decoy_evidence(path, &cfg.decoy_evidence_owner, max_age, decoy_port, &cfg.defense_iface, now.wall_epoch, now.boot_id.as_deref().unwrap_or(""))?;
-        safety::decoy_reachable(&cfg.defense_iface, decoy_port)?;
+        cfg.decoy_reachability.check(&cfg.defense_iface, decoy_port)?;
         // Releasing a redirect ends the connections it redirected through
         // conntrack; without the tool a redirect could not be fully undone.
         release::resolve_trusted_binary("conntrack").map_err(|_| "conntrack_unavailable".to_string())?;
@@ -2218,7 +2222,7 @@ fn main() {
     );
 
     eprintln!(
-        "azazel-edge-core safety: protected_flows={} ({}), lease_ttl_sec={} ({}, Edge max {}), max_extensions={}, max_cumulative_sec={}, max_held_leases={}, decoy_evidence_owner={}, isolate_automatic=false",
+        "azazel-edge-core safety: protected_flows={} ({}), lease_ttl_sec={} ({}, Edge max {}), max_extensions={}, max_cumulative_sec={}, max_held_leases={}, decoy_evidence_owner={}, decoy_reachability={}, isolate_automatic=false",
         cfg.protected.status(),
         cfg.protected_flows_path,
         cfg.defense_action_ttl_sec,
@@ -2228,6 +2232,7 @@ fn main() {
         release::MAX_CUMULATIVE_LEASE_SEC,
         release::MAX_ACTIVE_LEASES,
         cfg.decoy_evidence_owner.status(),
+        cfg.decoy_reachability.status(),
     );
 
     // A restart grants nothing: a lease still `prepared` was being applied
@@ -3048,6 +3053,7 @@ mod tests {
         redirect_policy: None,
         redirect_policy_source: "env_honeypot_fallback".to_string(),
         decoy_evidence_owner: safety::DecoyEvidenceOwner::Unset,
+        decoy_reachability: safety::DecoyReachability::Probe,
     }
 }
 
@@ -3738,6 +3744,19 @@ mod tests {
         write_decoy_evidence(&cfg, &[closed], &boot);
         let outcome = maybe_enforce_with(&ev, &decision, &cfg, &FakeApplier::ok());
         assert_eq!(outcome.metadata["safety"]["gate"], "refused:decoy_unreachable");
+
+        // A deployment whose firewall drops contact that bypassed the
+        // redirect selects the evidence: the ingress path check stands in
+        // for the probe, so the closed port no longer refuses here (a later
+        // check, or the apply, decides).
+        cfg.decoy_reachability = safety::DecoyReachability::Evidence;
+        let outcome = maybe_enforce_with(&ev, &decision, &cfg, &FakeApplier::ok());
+        assert_ne!(outcome.metadata["safety"]["gate"], "refused:decoy_unreachable", "{outcome:?}");
+        // An unknown setting refuses every redirect.
+        cfg.decoy_reachability = safety::DecoyReachability::Invalid("unknown_value");
+        let outcome = maybe_enforce_with(&ev, &decision, &cfg, &FakeApplier::ok());
+        assert_eq!(outcome.metadata["safety"]["gate"], "refused:decoy_reachability_mode_invalid");
+        cfg.decoy_reachability = safety::DecoyReachability::Probe;
 
         // Everything holds: applied.
         cfg.redirect_policy.as_mut().unwrap().prepared_ports = HashMap::from([(22_u16, port)]);
