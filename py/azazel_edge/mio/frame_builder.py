@@ -2,7 +2,8 @@ from __future__ import annotations
 
 from collections import Counter
 from datetime import datetime, timedelta, timezone
-from typing import Any, Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
+from typing import Any
 
 from .contracts import (
     DEFENSIVE_STATES,
@@ -33,7 +34,7 @@ def _parse_ts(value: Any) -> datetime | None:
 
 
 def _as_mapping(value: Any) -> Mapping[str, Any]:
-    return value if isinstance(value, Mapping) else {}
+    return value if type(value) is dict or isinstance(value, Mapping) else {}
 
 
 def _as_list(value: Any) -> list[Any]:
@@ -94,9 +95,17 @@ def _actor_source(subject: Any) -> str:
     name an actor and yield ''. The value only groups events inside one build;
     it is never copied into the frame and no key is derived from it."""
     text = str(subject or '')
-    if '->' not in text:
+    # The usual subject has a single arrow. Locate its end without
+    # copying the destination (which may contain long evidence text).
+    arrow = text.find('>')
+    if arrow < 0:
         return ''
-    src = text.split('->', 1)[0].strip()
+    end = arrow - 1 if arrow and text[arrow - 1] == '-' else text.find('->', arrow)
+    if end < 0:
+        return ''
+    if end > 256 and not text[0].isspace() and not text[255].isspace():
+        return text[:256]
+    src = text[:end].strip()
     return '' if not src or src == '-' else src[:256]
 
 
@@ -109,7 +118,7 @@ def _top(counter: Counter, keep: int) -> list[Any]:
 
 
 class _ActorAccumulator:
-    __slots__ = ('count', 'severity', 'first', 'last', 'ports', 'protocols', 'kinds', 'refs', 'min_event_id')
+    __slots__ = ('count', 'severity', 'first', 'last', 'ports', 'protocols', 'kinds', 'refs', 'ref_cutoff', 'min_event_id')
 
     def __init__(self) -> None:
         self.count = 0
@@ -120,12 +129,14 @@ class _ActorAccumulator:
         self.protocols: Counter = Counter()
         self.kinds: Counter = Counter()
         self.refs: list[tuple[int, float, str]] = []
+        self.ref_cutoff: tuple[int, float, str] | None = None
         self.min_event_id: str | None = None
 
-    def add(self, payload: Mapping[str, Any], *, ts: datetime | None, severity: int, event_id: str) -> None:
+    def add(self, payload: Mapping[str, Any], *, ts: datetime | None, severity: int, event_id: str, rank: tuple[int, float, str]) -> None:
         self.count += 1
-        self.severity = max(self.severity, severity)
-        if ts is not None:
+        if severity > self.severity:
+            self.severity = severity
+        if ts is not None and ts is not self.last:
             self.first = ts if self.first is None or ts < self.first else self.first
             self.last = ts if self.last is None or ts > self.last else self.last
         attrs = _as_mapping(payload.get('attrs'))
@@ -140,10 +151,14 @@ class _ActorAccumulator:
             self.kinds[kind] += 1
         if event_id and (self.min_event_id is None or event_id < self.min_event_id):
             self.min_event_id = event_id
-        if _opaque_id(event_id):
-            self.refs.append((-severity, -ts.timestamp() if ts is not None else float('inf'), event_id))
+        # The worst retained valid reference can only improve after compaction.
+        if (self.ref_cutoff is None or rank < self.ref_cutoff) and _opaque_id(event_id):
+            self.refs.append(rank)
             if len(self.refs) >= 4 * SITUATION_FRAME_ACTOR_CAPS['evidence_refs']:
-                self.refs = _best_unique(self.refs, SITUATION_FRAME_ACTOR_CAPS['evidence_refs'])
+                cap = SITUATION_FRAME_ACTOR_CAPS['evidence_refs']
+                self.refs = _best_unique(self.refs, cap)
+                if len(self.refs) == cap:
+                    self.ref_cutoff = self.refs[-1]
 
     def summary(self, actor_key: str) -> dict[str, Any]:
         caps = SITUATION_FRAME_ACTOR_CAPS
@@ -276,24 +291,40 @@ class MioSituationFrameBuilder:
         # grows the frame. Future-dated timestamps do not set first/last_seen.
         future_limit = created + timedelta(seconds=self.future_clock_skew_seconds)
         actor_acc: dict[str, _ActorAccumulator] = {}
+        previous_stamp = None
+        ts = None
+        timestamp_rank = float('inf')
+        candidate_cutoff = None
+        actor_ts = None
         for event in events:
-            payload = _event_payload(event)
-            ts = _parse_ts(payload.get('ts'))
+            payload = event if type(event) is dict else _event_payload(event)
+            stamp = payload.get('ts')
+            if type(stamp) is not str or stamp != previous_stamp:
+                ts = _parse_ts(stamp)
+                timestamp_rank = -ts.timestamp() if ts is not None else float('inf')
+                actor_ts = ts if ts is not None and ts <= future_limit else None
+                previous_stamp = stamp if type(stamp) is str else None
             if ts is not None and (newest_ts is None or ts > newest_ts):
                 newest_ts = ts
             event_id = str(payload.get('event_id') or '')
-            severity = max(0, min(_safe_int(payload.get('severity')), 100))
+            severity = payload.get('severity')
+            if type(severity) is not int or not 0 <= severity <= 100:
+                severity = max(0, min(_safe_int(severity), 100))
+            rank = (-severity, timestamp_rank, event_id)
             source = _actor_source(payload.get('subject'))
             if source:
                 acc = actor_acc.get(source)
                 if acc is None:
                     acc = actor_acc[source] = _ActorAccumulator()
-                acc.add(payload, ts=ts if ts is not None and ts <= future_limit else None, severity=severity, event_id=event_id)
-            if not event_id:
+                actor_rank = rank if actor_ts is ts else (-severity, float('inf'), event_id)
+                acc.add(payload, ts=actor_ts, severity=severity, event_id=event_id, rank=actor_rank)
+            if not event_id or (candidate_cutoff is not None and rank >= candidate_cutoff):
                 continue
-            candidates.append((-severity, -ts.timestamp() if ts is not None else float('inf'), event_id))
+            candidates.append(rank)
             if len(candidates) >= 4 * keep:
                 candidates = _best_unique(candidates, keep)
+                if len(candidates) == keep:
+                    candidate_cutoff = candidates[-1]
         selected = _best_unique(candidates, keep)
         if selected:
             evidence_sources.add('evidence_plane')
