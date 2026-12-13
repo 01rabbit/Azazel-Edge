@@ -169,7 +169,7 @@ def _display_model(value, payload):
     # prose; preserve their established projection. Completed model results
     # must satisfy the full outer-envelope binding before any prose is shown.
     has_prose = any(key in result for key in _MODEL_PROSE_KEYS)
-    if (value.get('status') in {'complete', 'partial'} or value.get('is_current') is True or has_prose) and not _model_is_current(value, payload):
+    if (value.get('status') in ('complete', 'partial') or value.get('is_current') is True or has_prose) and not _model_is_current(value, payload):
         # Stale or unbound model prose must never read as current: keep only status and metrics.
         result = {key: item for key, item in result.items() if key not in _MODEL_PROSE_KEYS}
         result['is_current'] = False

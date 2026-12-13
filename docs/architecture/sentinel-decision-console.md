@@ -250,3 +250,38 @@ CSS/SVG sparklines — no chart library (Pi constraint).
   touch tab/tabpanel wiring.
 - Existing `tests/test_dashboard_data_contract.py` (all pinned IDs/strings) and
   the i18n suites continue to pass unchanged.
+
+### M.I.O. reasoning and trace details (#374)
+
+The SENTINEL M.I.O. screen reads the optional `mio_reasoning` member of the
+existing authenticated dashboard bundle. The source is the post-decision Edge
+auxiliary snapshot. Its observation timestamp is the fast lane's completion
+time. An earlier deadline, a broken frame/generation binding, a rejected cycle
+or loss of access suppresses current advice. Missing model output leaves Edge
+decision and application state independently available in the loop screen.
+
+Hypotheses distinguish frame context from supporting or contradicting
+evidence. The live model supplies reviewed, explicitly unverified alternatives.
+Falsification conditions and missing evidence appear only when supplied by
+the accepted projection. Static guidance and model alternatives are labelled
+separately. The Knowledge field reports the fast lane's source status.
+
+The viewer can request `GET /api/decision-trace?trace_id=<edge-id>&include_mio=1`.
+The server resolves the M.I.O. trace/frame pair from the current envelope. It
+provides an optional `mio_history` with retained cycle revisions, capability
+requests/results, advisory references, validation errors and the independently
+supplied Edge decision reference. Cycles are historical even when the frame
+matches. The installed reader projects a closed subset of v1/v2 audit fields.
+Unknown codes and unsupported identifiers appear as redacted. Digest-only
+identities cannot be joined to a live trace or frame. The reader uses the
+default audit path and reads the
+current segment and one rotation, at most 1 MiB each, on demand. Unavailable
+archives, unreadable records and omitted data are explicit; the web service
+does not start a recorder or retain new traces. Omit `include_mio` for the
+existing Edge-only report. The endpoint uses the existing viewer authorization.
+
+Ops Comm and Mattermost display a shared, separately labelled latest gateway
+observation beside the manual query response. Only numeric producer-issued
+references and fixed uncertainty/check wording enter that cross-surface
+summary. Open SENTINEL for details. This observation is independent of the
+conversation and never asserts that a question selected the current incident.
