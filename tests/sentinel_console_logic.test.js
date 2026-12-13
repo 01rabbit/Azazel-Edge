@@ -257,7 +257,8 @@ function consoleMarkup(catalog) {
     const start = TEMPLATE.indexOf('<nav class="sentinel-tier-nav"');
     const end = TEMPLATE.indexOf('<section class="onboarding-banner"');
     ok(start !== -1 && end > start, 'console markup found in index.html');
-    return TEMPLATE.slice(start, end).replace(/\{\{\s*tr\('([\w.-]+)',\s*'((?:[^'\\]|\\.)*)'\)\s*\}\}/g, function (_m, k, fb) {
+    const markup = TEMPLATE.slice(start, end).replace("{{ url_for('static', filename='edge-field-logo.png') }}", '/static/edge-field-logo.png');
+    return markup.replace(/\{\{\s*tr\('([\w.-]+)',\s*'((?:[^'\\]|\\.)*)'\)\s*\}\}/g, function (_m, k, fb) {
         return (catalog && catalog[k]) || fb;
     });
 }
@@ -667,7 +668,7 @@ function describe(el) { return el.tagName.toLowerCase() + '#' + el.id + '.' + el
         noThrow(function () { renderAll(m.S, d); }, 'renderers on odd payload #' + i);
         if (i === 3) {
             // A hostile label stays text: no element is created from data.
-            eq(m.doc.body.querySelectorAll('img').length, 0, 'data never becomes markup');
+            eq(m.doc.body.querySelectorAll('img').map(img => img.getAttribute('src')).join(','), '/static/edge-field-logo.png', 'data never becomes markup');
             ok(m.$('evList').textContent.indexOf('<img src=x onerror=alert(1)>') !== -1, 'hostile label rendered as literal text');
         }
     });
@@ -1117,7 +1118,7 @@ function describe(el) { return el.tagName.toLowerCase() + '#' + el.id + '.' + el
         '<script>evil</script>': field('10.0.0.5 secret-token')
     });
     m.S.renderMioLiveAuxiliary(current(hostile));
-    eq(m.doc.body.querySelectorAll('img').length, 0, 'hostile source value never becomes markup');
+    eq(m.doc.body.querySelectorAll('img').map(img => img.getAttribute('src')).join(','), '/static/edge-field-logo.png', 'hostile source value never becomes markup');
     ok(m.$('mioSourceObserved').textContent.indexOf('<img') === -1, 'hostile markup-like source value rejected by label rule');
     ok(m.$('mioSourceObserved').textContent.indexOf('ts=ok') === -1 && m.$('mioSourceUnavailable').textContent.indexOf('ts') !== -1,
         'non-timestamp ts value rejected and listed as unavailable');
@@ -1320,7 +1321,7 @@ function describe(el) { return el.tagName.toLowerCase() + '#' + el.id + '.' + el
         eq(row(), 'notify / mode unavailable / planned_not_applied / edge-9', 'unlisted mode shows unavailable');
         m.S.renderMioLiveAuxiliary(build(1000, {mode: '<img src=x onerror=alert(1)>'}, {edge_mode: '<img src=x onerror=alert(1)>'}));
         eq(row(), 'notify / mode unavailable / planned_not_applied / edge-9', 'hostile mode shows unavailable');
-        eq(m.doc.body.querySelectorAll('img').length, 0, 'hostile mode never becomes markup');
+        eq(m.doc.body.querySelectorAll('img').map(img => img.getAttribute('src')).join(','), '/static/edge-field-logo.png', 'hostile mode never becomes markup');
         // A missing mode can never match the binding, so the row is the uncorrelated last report.
         const noMode = build(1000, null, {edge_mode: undefined}); delete noMode.edge_event.mode;
         m.S.renderMioLiveAuxiliary(noMode);
