@@ -26,6 +26,7 @@
                     <button id="audienceTemporary" class="audience-btn active" data-audience="temporary">{{ tr('dashboard.temporary', 'Temporary') }}</button>
                 </div>
                 <div class="topbar-links">
+                    <a class="topbar-link" href="{{ url_for('sentinel_dashboard') }}">SENTINEL</a>
                     <a class="topbar-link" href="/booth-focus?lang=en">Decision Focus</a>
                     <a id="askMioLink" class="topbar-link" href="#assistantPanel">{{ tr('dashboard.ask_mio', 'Ask M.I.O.') }}</a>
                     <button id="showGuideBtn" class="topbar-link topbar-link-button" type="button">{{ tr('dashboard.show_guide', 'Show Guide') }}</button>
@@ -133,23 +134,48 @@
                 </div>
             </div>
         </section>
-        <button type="button" id="socOverviewToggle" class="soc-overview-toggle" data-tier="overview" aria-pressed="false" aria-controls="socOverview">{{ tr('overview.toggle', 'SOC overview layout') }}</button>
+        <button type="button" id="socOverviewToggle" class="soc-overview-toggle" data-tier="overview" aria-pressed="false" aria-controls="socOverview">{{ tr('overview.toggle', 'Field console') }}</button>
         <section id="socOverview" class="soc-overview" data-tier="overview" hidden aria-labelledby="socOverviewTitle">
-            <header><div><h2 id="socOverviewTitle">{{ tr('overview.title', 'Security overview') }}</h2><p id="socOverviewScope" class="soc-overview-note"></p></div><p id="socOverviewFreshness" role="status"></p></header>
+            <header class="field-heading">
+                <img src="{{ url_for('static', filename='edge-field-logo.png') }}" alt="" width="86">
+                <div><h2 id="socOverviewTitle">SENTINEL</h2><p>Deterministic Edge SOC/NOC Gateway</p></div>
+            </header>
+            <section class="field-assessment">
+                <h3>{{ tr('overview.assessment', 'Field assessment') }}</h3>
+                <strong id="fieldVerdict" role="status"></strong>
+                <button type="button" id="fieldNext"></button>
+            </section>
             <div class="soc-overview-cards">
-                <article><h3>{{ tr('overview.queue', 'Priority queue') }}</h3><strong id="socOverviewQueueValue">—</strong><span>{{ tr('overview.snapshot_scope', 'Current snapshot only — not incident totals') }}</span></article>
-                <article><h3>{{ tr('overview.recent', 'Recent alerts') }}</h3><strong id="socOverviewRecentValue">—</strong><span>{{ tr('overview.snapshot_scope', 'Current snapshot only — not incident totals') }}</span></article>
-                <article><h3>{{ tr('overview.decision', 'Latest Edge decision') }}</h3><strong id="socOverviewDecisionValue">—</strong><span>{{ tr('overview.unverified', 'Not independently verified') }}</span></article>
-                <article><h3>{{ tr('overview.noc', 'NOC path') }}</h3><strong id="socOverviewNocValue">—</strong><span>{{ tr('overview.snapshot_scope', 'Current snapshot only — not incident totals') }}</span></article>
+                <article><h3>{{ tr('overview.telemetry', 'Telemetry') }}</h3><strong id="fieldTelemetry"></strong><span id="socOverviewFreshness"></span></article>
+                <article><h3>{{ tr('overview.security', 'Security') }}</h3><strong id="socOverviewQueueValue">—</strong><span>{{ tr('overview.queue', 'Priority queue') }} · NOW</span></article>
+                <article><h3>{{ tr('overview.network', 'Network') }}</h3><strong id="socOverviewNocValue">—</strong><span>{{ tr('overview.noc', 'NOC path') }}</span></article>
+                <article><h3>{{ tr('overview.resources', 'Resources') }}</h3><strong id="fieldCpu">—</strong><span>CPU</span></article>
             </div>
-            <div class="soc-overview-filters">
-                <label>{{ tr('overview.hours', 'Retained time range') }} <select id="socOverviewHours"><option value="1">1 h</option><option value="6">6 h</option><option value="24">24 h</option></select></label>
-                <label>{{ tr('overview.filter', 'Queue filter') }} <select id="socOverviewBand"><option value="all">{{ tr('overview.all', 'All bands') }}</option><option value="now">NOW</option><option value="watch">WATCH</option><option value="backlog">BACKLOG</option></select></label>
+            <details id="fieldDetails">
+                <summary>{{ tr('overview.expand', 'Inspect details') }}</summary>
+                <div class="field-context"><span>{{ tr('overview.recent', 'Recent alerts') }} · <b id="socOverviewRecentValue">—</b></span>
+                <span>{{ tr('overview.decision', 'Latest Edge decision') }} · <b id="socOverviewDecisionValue">—</b> · {{ tr('overview.unverified', 'Not independently verified') }}</span></div>
+                <p id="socOverviewScope" class="soc-overview-note"></p>
+            <div class="soc-workspace">
+                <section class="soc-queue">
+                    <header><h3>{{ tr('overview.queue', 'Priority queue') }}</h3>
+                        <label>{{ tr('overview.filter', 'Queue filter') }} <select id="socOverviewBand"><option value="all">{{ tr('overview.all', 'All bands') }}</option><option value="now">NOW</option><option value="watch">WATCH</option><option value="backlog">BACKLOG</option></select></label>
+                    </header>
+                    <div class="soc-overview-table-wrap"><table><thead><tr><th>{{ tr('overview.time', 'Time') }}</th><th>{{ tr('overview.band', 'Priority band') }}</th><th>{{ tr('overview.source', 'Source / destination') }}</th><th>{{ tr('overview.reason', 'Detection reason') }}</th><th>{{ tr('overview.evidence', 'Evidence reference') }}</th></tr></thead><tbody id="socOverviewRows"></tbody></table></div>
+                </section>
+                <aside class="soc-inspector" aria-labelledby="socEvidenceTitle">
+                    <h3 id="socEvidenceTitle">{{ tr('overview.evidence', 'Evidence reference') }}</h3>
+                    <div id="socOverviewDetail" tabindex="-1"></div>
+                    <button type="button" id="socOverviewEvidence">{{ tr('overview.open_evidence', 'Open evidence workspace') }}</button>
+                </aside>
             </div>
-            <section><h3>{{ tr('overview.trend', 'Processing queue depth — sampled history') }}</h3><p id="socOverviewHistoryState" class="soc-overview-note"></p><div id="socOverviewTrend"></div></section>
-            <section><h3>{{ tr('overview.queue', 'Priority queue') }}</h3><div class="soc-overview-table-wrap"><table><thead><tr><th>{{ tr('overview.time', 'Time') }}</th><th>{{ tr('overview.band', 'Priority band') }}</th><th>{{ tr('overview.source', 'Source / destination') }}</th><th>{{ tr('overview.reason', 'Detection reason') }}</th><th>{{ tr('overview.evidence', 'Evidence reference') }}</th></tr></thead><tbody id="socOverviewRows"></tbody></table></div></section>
-            <aside id="socOverviewDetail" tabindex="-1" aria-label="{{ tr('overview.evidence', 'Evidence reference') }}"></aside>
-            <button type="button" id="socOverviewEvidence">{{ tr('overview.open_evidence', 'Open evidence workspace') }}</button>
+            <section>
+                <header><h3>{{ tr('overview.trend', 'Processing queue depth — sampled history') }}</h3>
+                    <label>{{ tr('overview.hours', 'Retained time range') }} <select id="socOverviewHours"><option value="1">1 h</option><option value="6">6 h</option><option value="24">24 h</option></select></label>
+                </header>
+                <p id="socOverviewHistoryState" class="soc-overview-note"></p><div id="socOverviewTrend"></div>
+            </section>
+            </details>
         </section>
         <section class="sentinel-console" id="sentinelOverviewConsole" data-tier="overview" aria-label="Decision console">
             <div class="sentinel-console__head">

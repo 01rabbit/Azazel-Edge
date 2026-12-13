@@ -4912,6 +4912,12 @@ def index():
     return render_template("index.html")
 
 
+@app.route("/dominion")
+@app.route("/sentinel")
+def sentinel_dashboard():
+    return render_template("dominion.html")
+
+
 @app.route("/booth-focus")
 def booth_focus():
     """Read-only high-legibility view for short Arsenal booth walkthroughs."""

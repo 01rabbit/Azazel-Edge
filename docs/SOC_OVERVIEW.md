@@ -1,12 +1,29 @@
-# Optional read-only SOC overview
+# SENTINEL dashboard
 
-Refs #548. The `SOC overview layout` button is an opt-in presentation on the
+Open **SENTINEL** from the main dashboard or visit `/sentinel`. The console
+uses the existing authenticated dashboard bundle. Its seven screens share one
+poll and support direct links such as `/sentinel#soc`. Desktop navigation
+uses a left sidebar. Field and detail views and the five display modes are
+available in the top bar.
+
+## Optional overview on the classic dashboard
+
+Refs #548. The `Field console` button is an opt-in presentation on the
 existing overview tier. Toggling it again restores the classic console; reload
 starts with the classic layout. Existing control, authentication, action routes,
 polling cadence and atomic dashboard bundle are unchanged. No external assets,
 network clients, model, additional polling or activation are introduced.
 
-The four cards describe the current snapshot, not historical incident totals.
+The field view follows the DOMINION Field COP hierarchy in Nexus PRs
+[#535](https://github.com/01rabbit/Azazel-Nexus/pull/535) and
+[#561](https://github.com/01rabbit/Azazel-Nexus/pull/561). Its assessment
+reports snapshot freshness and immediate queue status. The next-step button
+opens system telemetry for a missing or out-of-date observation, or opens
+the priority queue for a current observation with a supplied count.
+Four cards show telemetry freshness, immediate security queue count, NOC
+path status and CPU use. Expand details to inspect retained alerts,
+decision references and sampled history.
+
 The priority count comes from the server count and can exceed the bounded list.
 Rows show at most 24 of the retained queue items (100 per band); filters preserve
 the selected evidence while it remains retained. Removed selections are explicit.

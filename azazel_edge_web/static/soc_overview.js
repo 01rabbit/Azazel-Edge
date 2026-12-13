@@ -99,7 +99,18 @@
         if (expiryTimer) window.clearTimeout(expiryTimer);
         if (model.freshness === 'current') expiryTimer = window.setTimeout(render, Math.max(200, (model.epoch + 31 - Date.now() / 1000) * 1000));
         root.dataset.freshness = model.freshness;
-        put('socOverviewFreshness', ({current: tr('overview.current'), stale: tr('overview.stale'), offline: tr('overview.offline'), unknown: tr('overview.unknown')})[model.freshness] + ' · ' + stamp(model.epoch));
+        var freshnessLabel = tr('overview.' + model.freshness);
+        var inspectSystem = model.freshness !== 'current' || model.queueNow === null;
+        var verdict = model.freshness !== 'current' ? freshnessLabel :
+            tr('overview.' + (model.queueNow === null ? 'unknown_queue' : model.queueNow > 0 ? 'urgent' : 'quiet'));
+        if (document.getElementById('fieldVerdict').textContent !== verdict) put('fieldVerdict', verdict);
+        var next = document.getElementById('fieldNext');
+        next.dataset.target = inspectSystem ? 'system' : 'queue';
+        next.textContent = tr(inspectSystem ? 'overview.inspect_system' : 'overview.inspect_queue');
+        put('fieldTelemetry', freshnessLabel);
+        put('socOverviewFreshness', stamp(model.epoch));
+        var cpu = number((latest.state || {}).cpu_percent);
+        put('fieldCpu', cpu && cpu <= 100 ? Math.round(cpu) + '%' : '—');
         put('socOverviewQueueValue', model.queueNow === null ? '—' : model.queueNow);
         put('socOverviewRecentValue', model.recentCount === null ? '—' : model.recentCount);
         put('socOverviewDecisionValue', model.action || '—');
@@ -115,15 +126,24 @@
         }
         model.rows.slice(0, 24).forEach(function (row) {
             var line = node('tr');
-            [row.time || '—', row.band.toUpperCase(), row.source || '—', row.reason || (row.sid === null ? '—' : '#' + row.sid)].forEach(function (value) { line.appendChild(node('td', value)); });
+            [row.time || '—', row.band.toUpperCase(), [row.source || '—', row.destination || '—'].join(' → '), row.reason || (row.sid === null ? '—' : '#' + row.sid)].forEach(function (value) { line.appendChild(node('td', value)); });
             var cell = node('td'), button = node('button', tr('overview.details'));
             button.type = 'button'; button.dataset.overviewKey = row.key; button.setAttribute('aria-pressed', String(selected === row.key));
-            button.addEventListener('click', function () { selected = row.key; renderDetail(model); document.getElementById('socOverviewDetail').focus(); });
+            button.addEventListener('click', function () { selected = row.key; render(); document.getElementById('socOverviewDetail').focus(); });
             cell.appendChild(button); line.appendChild(cell); body.appendChild(line);
             if (focusKey && row.key === focusKey) button.focus({preventScroll: true});
         });
         renderDetail(model);
     }
+    document.getElementById('fieldNext').addEventListener('click', function () {
+        if (this.dataset.target === 'system') {
+            document.getElementById('sentinelTierSystem').click();
+            document.getElementById('sentinelTierSystem').focus();
+        } else {
+            document.getElementById('fieldDetails').open = true;
+            document.getElementById('socOverviewBand').focus();
+        }
+    });
     document.getElementById('socOverviewToggle').addEventListener('click', function () {
         var on = root.hidden; root.hidden = !on; document.body.dataset.socOverview = on ? 'on' : 'off';
         this.setAttribute('aria-pressed', String(on));
