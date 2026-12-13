@@ -245,6 +245,7 @@ class _PendingObservation:
     pre_start_epoch: float
     planned_end_epoch: float
     effective_end_epoch: float
+    provider_completed_at: str = ""
     trigger_activity_ref: str = ""
     release_ref: str = ""
     release_owner_token: str = ""
@@ -391,6 +392,7 @@ class OutcomeTelemetryCollector:
             pre_start_epoch=max(0.0, now - pre_seconds),
             planned_end_epoch=now + post_seconds,
             effective_end_epoch=now + post_seconds,
+            provider_completed_at=execution.completed_at,
             trigger_activity_ref=trigger_activity.evidence_ref if trigger_activity else "",
             release_ref=execution.release_ref,
             release_owner_token=str(provider_metadata.get("release_owner_token") or ""),
@@ -512,8 +514,17 @@ class OutcomeTelemetryCollector:
 
         confounders: list[dict[str, Any]] = [
             {"code": "source_ip_is_not_actor_identity", "detail": "activity correlation is source-IP scoped and does not assert attacker identity"},
-            {"code": "provider_execution_timestamp_unavailable", "detail": "boundary uses collector receipt time because provider completion timestamp is not grounded"},
         ]
+        window: dict[str, Any] = {
+            "baseline_start_epoch": pending.pre_start_epoch,
+            "action_observed_epoch": pending.trigger_epoch,
+            "planned_end_epoch": pending.planned_end_epoch,
+            "effective_end_epoch": pending.effective_end_epoch,
+        }
+        if pending.provider_completed_at:
+            window["provider_completed_at"] = pending.provider_completed_at
+        else:
+            confounders.append({"code": "provider_execution_timestamp_unavailable", "detail": "boundary uses collector receipt time because provider completion timestamp is not grounded"})
         if pending.mechanism_status != "observed":
             confounders.append({"code": "mechanism_postcondition_not_observed", "detail": f"mechanism_status={pending.mechanism_status}"})
         if len(pre_samples) < 2:
@@ -577,12 +588,7 @@ class OutcomeTelemetryCollector:
             execution_id=pending.execution_id,
             mechanism_id=pending.mechanism_id,
             objective_id=pending.objective.objective_id,
-            observation_window={
-                "baseline_start_epoch": pending.pre_start_epoch,
-                "action_observed_epoch": pending.trigger_epoch,
-                "planned_end_epoch": pending.planned_end_epoch,
-                "effective_end_epoch": pending.effective_end_epoch,
-            },
+            observation_window=window,
             baseline_metrics=baseline_metrics,
             post_metrics=post_metrics,
             adversary_response=adversary_response,
