@@ -51,7 +51,13 @@ pub fn bounded_ttl(raw: Option<&str>) -> (u64, &'static str) {
 /// restriction.
 pub fn parse_eve_epoch(ts: &str) -> Option<f64> {
     let b = ts.as_bytes();
-    if b.len() < 20 || b[4] != b'-' || b[7] != b'-' || b[10] != b'T' || b[13] != b':' || b[16] != b':' {
+    if b.len() < 20
+        || b[4] != b'-'
+        || b[7] != b'-'
+        || b[10] != b'T'
+        || b[13] != b':'
+        || b[16] != b':'
+    {
         return None;
     }
     let num = |r: std::ops::Range<usize>| -> Option<i64> {
@@ -64,7 +70,12 @@ pub fn parse_eve_epoch(ts: &str) -> Option<f64> {
     };
     let (year, month, day) = (num(0..4)?, num(5..7)?, num(8..10)?);
     let (hour, minute, second) = (num(11..13)?, num(14..16)?, num(17..19)?);
-    if !(1..=12).contains(&month) || !(1..=31).contains(&day) || hour > 23 || minute > 59 || second > 60 {
+    if !(1..=12).contains(&month)
+        || !(1..=31).contains(&day)
+        || hour > 23
+        || minute > 59
+        || second > 60
+    {
         return None;
     }
     let mut rest = &ts[19..];
@@ -188,11 +199,19 @@ impl Network {
     pub fn contains(&self, ip: &IpAddr) -> bool {
         match (self.addr, ip) {
             (IpAddr::V4(net), IpAddr::V4(ip)) => {
-                let mask = if self.prefix == 0 { 0 } else { u32::MAX << (32 - self.prefix as u32) };
+                let mask = if self.prefix == 0 {
+                    0
+                } else {
+                    u32::MAX << (32 - self.prefix as u32)
+                };
                 (u32::from(net) & mask) == (u32::from(*ip) & mask)
             }
             (IpAddr::V6(net), IpAddr::V6(ip)) => {
-                let mask = if self.prefix == 0 { 0 } else { u128::MAX << (128 - self.prefix as u32) };
+                let mask = if self.prefix == 0 {
+                    0
+                } else {
+                    u128::MAX << (128 - self.prefix as u32)
+                };
                 (u128::from(net) & mask) == (u128::from(*ip) & mask)
             }
             _ => false,
@@ -240,7 +259,9 @@ impl ProtectedSet {
         let source = Path::new(path);
         let meta = match fs::symlink_metadata(source) {
             Ok(meta) => meta,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return ProtectedSet::NotConfigured,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return ProtectedSet::NotConfigured
+            }
             Err(e) => return ProtectedSet::Invalid(format!("metadata:{e}")),
         };
         if let Err(reason) = trusted_file(&meta, MAX_DECLARATION_BYTES, euid, None) {
@@ -256,7 +277,12 @@ impl ProtectedSet {
     pub fn parse(raw: &str) -> Self {
         let parsed: ProtectedFile = match serde_yaml::from_str(raw) {
             Ok(parsed) => parsed,
-            Err(e) => return ProtectedSet::Invalid(format!("parse:{}", e.to_string().chars().take(160).collect::<String>())),
+            Err(e) => {
+                return ProtectedSet::Invalid(format!(
+                    "parse:{}",
+                    e.to_string().chars().take(160).collect::<String>()
+                ))
+            }
         };
         if parsed.protected_flows.version != 1 {
             return ProtectedSet::Invalid("unsupported_version".to_string());
@@ -264,12 +290,20 @@ impl ProtectedSet {
         let entries = parsed.protected_flows.entries;
         let mut not_applicable = Vec::new();
         for item in parsed.protected_flows.roles_not_applicable {
-            let text_ok = |v: &str| !v.trim().is_empty() && v.len() <= 256 && !v.chars().any(char::is_control);
+            let text_ok = |v: &str| {
+                !v.trim().is_empty() && v.len() <= 256 && !v.chars().any(char::is_control)
+            };
             if !ROLES.contains(&item.role.as_str()) || item.role == "management" {
-                return ProtectedSet::Invalid(format!("invalid_not_applicable_role:{}", item.role.chars().take(32).collect::<String>()));
+                return ProtectedSet::Invalid(format!(
+                    "invalid_not_applicable_role:{}",
+                    item.role.chars().take(32).collect::<String>()
+                ));
             }
             if !text_ok(&item.approved_by) || !text_ok(&item.reason) {
-                return ProtectedSet::Invalid(format!("not_applicable_without_approval:{}", item.role));
+                return ProtectedSet::Invalid(format!(
+                    "not_applicable_without_approval:{}",
+                    item.role
+                ));
             }
             if not_applicable.contains(&item.role) {
                 return ProtectedSet::Invalid(format!("duplicate_not_applicable:{}", item.role));
@@ -283,7 +317,10 @@ impl ProtectedSet {
         for entry in entries {
             let name_ok = !entry.name.is_empty()
                 && entry.name.len() <= 64
-                && entry.name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
+                && entry
+                    .name
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
             if !name_ok {
                 return ProtectedSet::Invalid("invalid_entry_name".to_string());
             }
@@ -296,9 +333,17 @@ impl ProtectedSet {
             if entry.ports.contains(&0) || entry.ports.len() > 64 {
                 return ProtectedSet::Invalid(format!("invalid_ports:{}", entry.name));
             }
-            out.push(ProtectedEntry { name: entry.name, role: entry.role, network, ports: entry.ports });
+            out.push(ProtectedEntry {
+                name: entry.name,
+                role: entry.role,
+                network,
+                ports: entry.ports,
+            });
         }
-        if let Some(both) = not_applicable.iter().find(|role| out.iter().any(|e| &e.role == *role)) {
+        if let Some(both) = not_applicable
+            .iter()
+            .find(|role| out.iter().any(|e| &e.role == *role))
+        {
             return ProtectedSet::Invalid(format!("role_both_declared_and_not_applicable:{both}"));
         }
         ProtectedSet::Loaded(out, not_applicable)
@@ -312,7 +357,11 @@ impl ProtectedSet {
                 if not_applicable.is_empty() {
                     format!("loaded:{}", entries.len())
                 } else {
-                    format!("loaded:{}:not_applicable:{}", entries.len(), not_applicable.join(","))
+                    format!(
+                        "loaded:{}:not_applicable:{}",
+                        entries.len(),
+                        not_applicable.join(",")
+                    )
                 }
             }
         }
@@ -331,7 +380,9 @@ impl ProtectedSet {
             }
             ProtectedSet::Loaded(entries, not_applicable) => {
                 for role in ROLES {
-                    if !entries.iter().any(|e| e.role == role) && !not_applicable.iter().any(|r| r == role) {
+                    if !entries.iter().any(|e| e.role == role)
+                        && !not_applicable.iter().any(|r| r == role)
+                    {
                         return Err(format!("protected_set_role_undeclared:{role}"));
                     }
                 }
@@ -346,18 +397,31 @@ impl ProtectedSet {
     /// on the listed ports (every port when none is listed); a scope with no
     /// port (`port == 0`: an ICMP flow) is matched on any destination entry,
     /// so no listed port is ever excluded from the check.
-    pub fn matches(&self, source: &IpAddr, destination: Option<&IpAddr>, port: u16) -> Option<ProtectedMatch> {
+    pub fn matches(
+        &self,
+        source: &IpAddr,
+        destination: Option<&IpAddr>,
+        port: u16,
+    ) -> Option<ProtectedMatch> {
         let ProtectedSet::Loaded(entries, _) = self else {
             return None;
         };
         for entry in entries {
             if entry.network.contains(source) {
-                return Some(ProtectedMatch { name: entry.name.clone(), role: entry.role.clone(), side: "source" });
+                return Some(ProtectedMatch {
+                    name: entry.name.clone(),
+                    role: entry.role.clone(),
+                    side: "source",
+                });
             }
             if let Some(destination) = destination {
                 let port_hit = port == 0 || entry.ports.is_empty() || entry.ports.contains(&port);
                 if entry.network.contains(destination) && port_hit {
-                    return Some(ProtectedMatch { name: entry.name.clone(), role: entry.role.clone(), side: "destination" });
+                    return Some(ProtectedMatch {
+                        name: entry.name.clone(),
+                        role: entry.role.clone(),
+                        side: "destination",
+                    });
                 }
             }
         }
@@ -378,7 +442,12 @@ fn current_euid() -> u32 {
 /// symlink), owned by root, by this process's user (`euid`) or by the one
 /// `extra_owner` the caller allows, writable by no one else, and within its
 /// size bound.
-fn trusted_file(meta: &fs::Metadata, max_bytes: u64, euid: u32, extra_owner: Option<u32>) -> Result<(), String> {
+fn trusted_file(
+    meta: &fs::Metadata,
+    max_bytes: u64,
+    euid: u32,
+    extra_owner: Option<u32>,
+) -> Result<(), String> {
     if meta.file_type().is_symlink() || !meta.is_file() {
         return Err("not_a_regular_file".to_string());
     }
@@ -437,7 +506,9 @@ impl DecoyEvidenceOwner {
         }
         let name_ok = value.len() <= 32
             && value.starts_with(|c: char| c.is_ascii_lowercase() || c == '_')
-            && value.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '_' | '-'));
+            && value
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '_' | '-'));
         if !name_ok {
             return DecoyEvidenceOwner::Unresolved("invalid_name");
         }
@@ -585,7 +656,16 @@ pub fn check_decoy_evidence(
     now_epoch: f64,
     boot_id: &str,
 ) -> Result<(), String> {
-    check_decoy_evidence_as(path, owner, current_euid(), max_age_sec, port, iface, now_epoch, boot_id)
+    check_decoy_evidence_as(
+        path,
+        owner,
+        current_euid(),
+        max_age_sec,
+        port,
+        iface,
+        now_epoch,
+        boot_id,
+    )
 }
 
 /// `check_decoy_evidence` with the core's user given, for tests.
@@ -603,14 +683,19 @@ fn check_decoy_evidence_as(
     if path.is_empty() {
         return Err("decoy_separation_evidence_not_configured".to_string());
     }
-    let meta = fs::symlink_metadata(path).map_err(|_| "decoy_separation_evidence_missing".to_string())?;
+    let meta =
+        fs::symlink_metadata(path).map_err(|_| "decoy_separation_evidence_missing".to_string())?;
     let extra_owner = match owner {
         DecoyEvidenceOwner::Unset => None,
         DecoyEvidenceOwner::Uid(uid) => Some(*uid),
-        DecoyEvidenceOwner::Unresolved(_) => return Err("decoy_separation_evidence_untrusted:owner_unresolved".to_string()),
+        DecoyEvidenceOwner::Unresolved(_) => {
+            return Err("decoy_separation_evidence_untrusted:owner_unresolved".to_string())
+        }
     };
-    trusted_file(&meta, MAX_EVIDENCE_BYTES, euid, extra_owner).map_err(|r| format!("decoy_separation_evidence_untrusted:{r}"))?;
-    let raw = fs::read_to_string(path).map_err(|_| "decoy_separation_evidence_unreadable".to_string())?;
+    trusted_file(&meta, MAX_EVIDENCE_BYTES, euid, extra_owner)
+        .map_err(|r| format!("decoy_separation_evidence_untrusted:{r}"))?;
+    let raw =
+        fs::read_to_string(path).map_err(|_| "decoy_separation_evidence_unreadable".to_string())?;
     let evidence: DecoyEvidence =
         serde_json::from_str(&raw).map_err(|_| "decoy_separation_evidence_invalid".to_string())?;
     if evidence.schema != DECOY_EVIDENCE_SCHEMA {
@@ -619,7 +704,10 @@ fn check_decoy_evidence_as(
     if boot_id.is_empty() || evidence.boot_id != boot_id {
         return Err("decoy_separation_evidence_other_boot".to_string());
     }
-    if !matches!(evidence.separation.as_str(), "network_namespace" | "separate_host") {
+    if !matches!(
+        evidence.separation.as_str(),
+        "network_namespace" | "separate_host"
+    ) {
         return Err("decoy_separation_not_established".to_string());
     }
     let max_age = max_age_sec.min(MAX_DECOY_EVIDENCE_AGE_SEC) as f64;
@@ -692,7 +780,10 @@ pub fn interface_ipv4(iface: &str) -> Option<std::net::Ipv4Addr> {
         let mut cursor = head;
         while !cursor.is_null() {
             let item = &*cursor;
-            if !item.ifa_name.is_null() && !item.ifa_addr.is_null() && (*item.ifa_addr).sin_family == AF_INET {
+            if !item.ifa_name.is_null()
+                && !item.ifa_addr.is_null()
+                && (*item.ifa_addr).sin_family == AF_INET
+            {
                 if CStr::from_ptr(item.ifa_name).to_bytes() == iface.as_bytes() {
                     found = Some(std::net::Ipv4Addr::from((*item.ifa_addr).sin_addr));
                     break;
@@ -730,20 +821,32 @@ pub fn lock_probe_tests() -> std::sync::MutexGuard<'static, ()> {
 /// does not count). A TCP connect within 300 ms, cached 5 s per address and
 /// port so a burst of alerts costs one probe.
 pub fn decoy_reachable(iface: &str, port: u16) -> Result<(), String> {
-    let address = interface_ipv4(iface).ok_or_else(|| "decoy_ingress_interface_has_no_ipv4".to_string())?;
+    let address =
+        interface_ipv4(iface).ok_or_else(|| "decoy_ingress_interface_has_no_ipv4".to_string())?;
     let target = SocketAddr::from((address, port));
     let now = Instant::now();
     {
         let cache = PROBES.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((_, _, ok)) = cache.iter().find(|(t, at, _)| *t == target && now.duration_since(*at) < PROBE_CACHE) {
-            return if *ok { Ok(()) } else { Err("decoy_unreachable".to_string()) };
+        if let Some((_, _, ok)) = cache
+            .iter()
+            .find(|(t, at, _)| *t == target && now.duration_since(*at) < PROBE_CACHE)
+        {
+            return if *ok {
+                Ok(())
+            } else {
+                Err("decoy_unreachable".to_string())
+            };
         }
     }
     let ok = TcpStream::connect_timeout(&target, PROBE_TIMEOUT).is_ok();
     let mut cache = PROBES.lock().unwrap_or_else(|e| e.into_inner());
     cache.retain(|(t, _, _)| *t != target);
     cache.push((target, now, ok));
-    if ok { Ok(()) } else { Err("decoy_unreachable".to_string()) }
+    if ok {
+        Ok(())
+    } else {
+        Err("decoy_unreachable".to_string())
+    }
 }
 
 /// The `safety` block every enforcement outcome carries (fixed shape).
@@ -779,8 +882,14 @@ mod tests {
     fn ttl_is_bounded_by_edge_constants_whatever_the_environment_says() {
         assert_eq!(bounded_ttl(None), (300, "default"));
         assert_eq!(bounded_ttl(Some("600")), (600, "configured"));
-        assert_eq!(bounded_ttl(Some("86400")), (MAX_LEASE_TTL_SEC, "clamped_to_max"));
-        assert_eq!(bounded_ttl(Some("18446744073709551615")), (MAX_LEASE_TTL_SEC, "clamped_to_max"));
+        assert_eq!(
+            bounded_ttl(Some("86400")),
+            (MAX_LEASE_TTL_SEC, "clamped_to_max")
+        );
+        assert_eq!(
+            bounded_ttl(Some("18446744073709551615")),
+            (MAX_LEASE_TTL_SEC, "clamped_to_max")
+        );
         assert_eq!(bounded_ttl(Some("1")), (MIN_LEASE_TTL_SEC, "raised_to_min"));
         assert_eq!(bounded_ttl(Some("-5")), (300, "invalid_default"));
         assert_eq!(bounded_ttl(Some("1e9")), (300, "invalid_default"));
@@ -788,13 +897,32 @@ mod tests {
 
     #[test]
     fn eve_timestamps_parse_to_epoch_and_anything_else_is_refused() {
-        assert_eq!(parse_eve_epoch("1970-01-01T00:00:00.000000+0000"), Some(0.0));
-        assert_eq!(parse_eve_epoch("2026-01-01T00:00:00Z"), Some(1_767_225_600.0));
-        assert_eq!(parse_eve_epoch("2026-01-01T09:00:00+0900"), Some(1_767_225_600.0));
-        assert_eq!(parse_eve_epoch("2026-01-01T09:00:00+09:00"), Some(1_767_225_600.0));
+        assert_eq!(
+            parse_eve_epoch("1970-01-01T00:00:00.000000+0000"),
+            Some(0.0)
+        );
+        assert_eq!(
+            parse_eve_epoch("2026-01-01T00:00:00Z"),
+            Some(1_767_225_600.0)
+        );
+        assert_eq!(
+            parse_eve_epoch("2026-01-01T09:00:00+0900"),
+            Some(1_767_225_600.0)
+        );
+        assert_eq!(
+            parse_eve_epoch("2026-01-01T09:00:00+09:00"),
+            Some(1_767_225_600.0)
+        );
         let frac = parse_eve_epoch("2026-01-01T00:00:00.250000+0000").unwrap();
         assert!((frac - 1_767_225_600.25).abs() < 1e-6);
-        for bad in ["", "2026-01-01", "2026-13-01T00:00:00Z", "2026-01-01T00:00:00", "2026-01-01T00:00:00+9", "x026-01-01T00:00:00Z"] {
+        for bad in [
+            "",
+            "2026-01-01",
+            "2026-13-01T00:00:00Z",
+            "2026-01-01T00:00:00",
+            "2026-01-01T00:00:00+9",
+            "x026-01-01T00:00:00Z",
+        ] {
             assert_eq!(parse_eve_epoch(bad), None, "{bad}");
         }
     }
@@ -803,9 +931,18 @@ mod tests {
     fn stale_future_and_undated_alerts_do_not_start_a_restriction() {
         let now = 1_767_225_600.0;
         assert!(alert_freshness("2026-01-01T00:00:00Z", now + 10.0).is_ok());
-        assert_eq!(alert_freshness("2026-01-01T00:00:00Z", now + 301.0), Err("alert_stale".to_string()));
-        assert_eq!(alert_freshness("2026-01-01T00:02:00Z", now), Err("alert_time_in_future".to_string()));
-        assert_eq!(alert_freshness("garbage", now), Err("alert_time_unreadable".to_string()));
+        assert_eq!(
+            alert_freshness("2026-01-01T00:00:00Z", now + 301.0),
+            Err("alert_stale".to_string())
+        );
+        assert_eq!(
+            alert_freshness("2026-01-01T00:02:00Z", now),
+            Err("alert_time_in_future".to_string())
+        );
+        assert_eq!(
+            alert_freshness("garbage", now),
+            Err("alert_time_unreadable".to_string())
+        );
     }
 
     fn sample_set() -> ProtectedSet {
@@ -821,13 +958,30 @@ mod tests {
         assert!(set.ready_for_execution().is_ok());
         let ip = |s: &str| s.parse::<IpAddr>().unwrap();
         // A protected source is never restricted, on any port.
-        let m = set.matches(&ip("192.0.2.5"), Some(&ip("203.0.113.1")), 8080).unwrap();
-        assert_eq!((m.name.as_str(), m.role.as_str(), m.side), ("mgmt", "management", "source"));
+        let m = set
+            .matches(&ip("192.0.2.5"), Some(&ip("203.0.113.1")), 8080)
+            .unwrap();
+        assert_eq!(
+            (m.name.as_str(), m.role.as_str(), m.side),
+            ("mgmt", "management", "source")
+        );
         // A protected destination only on its listed port.
-        assert_eq!(set.matches(&ip("203.0.113.9"), Some(&ip("198.51.100.7")), 443).unwrap().role, "expert_contact");
-        assert!(set.matches(&ip("203.0.113.9"), Some(&ip("198.51.100.7")), 22).is_none());
-        assert!(set.matches(&ip("192.0.2.16"), Some(&ip("203.0.113.1")), 22).is_none());
-        assert_eq!(set.matches(&ip("2001:db8::9"), None, 0).unwrap().name, "radio");
+        assert_eq!(
+            set.matches(&ip("203.0.113.9"), Some(&ip("198.51.100.7")), 443)
+                .unwrap()
+                .role,
+            "expert_contact"
+        );
+        assert!(set
+            .matches(&ip("203.0.113.9"), Some(&ip("198.51.100.7")), 22)
+            .is_none());
+        assert!(set
+            .matches(&ip("192.0.2.16"), Some(&ip("203.0.113.1")), 22)
+            .is_none());
+        assert_eq!(
+            set.matches(&ip("2001:db8::9"), None, 0).unwrap().name,
+            "radio"
+        );
         assert!(set.matches(&ip("2001:db9::9"), None, 0).is_none());
     }
 
@@ -835,9 +989,16 @@ mod tests {
     fn every_role_must_be_declared_or_approved_as_not_applicable() {
         let base = "protected_flows:\n  version: 1\n  entries:\n    - {name: mgmt, role: management, network: 192.0.2.0/28}\n";
         // Only management: both other roles are missing declarations.
-        assert_eq!(ProtectedSet::parse(base).ready_for_execution(), Err("protected_set_role_undeclared:expert_contact".to_string()));
-        let with_expert = format!("{base}    - {{name: ex, role: expert_contact, network: 198.51.100.7}}\n");
-        assert_eq!(ProtectedSet::parse(&with_expert).ready_for_execution(), Err("protected_set_role_undeclared:mission".to_string()));
+        assert_eq!(
+            ProtectedSet::parse(base).ready_for_execution(),
+            Err("protected_set_role_undeclared:expert_contact".to_string())
+        );
+        let with_expert =
+            format!("{base}    - {{name: ex, role: expert_contact, network: 198.51.100.7}}\n");
+        assert_eq!(
+            ProtectedSet::parse(&with_expert).ready_for_execution(),
+            Err("protected_set_role_undeclared:mission".to_string())
+        );
         let na = format!("{with_expert}  roles_not_applicable:\n    - {{role: mission, approved_by: field-lead, reason: no mission link on this site}}\n");
         let set = ProtectedSet::parse(&na);
         assert_eq!(set.ready_for_execution(), Ok(()), "{set:?}");
@@ -860,12 +1021,20 @@ mod tests {
         let ip = |s: &str| s.parse::<IpAddr>().unwrap();
         // The expert lists port 443 only; an ICMP scope (port 0) toward it
         // is still a protected destination.
-        assert_eq!(set.matches(&ip("203.0.113.9"), Some(&ip("198.51.100.7")), 0).unwrap().role, "expert_contact");
+        assert_eq!(
+            set.matches(&ip("203.0.113.9"), Some(&ip("198.51.100.7")), 0)
+                .unwrap()
+                .role,
+            "expert_contact"
+        );
     }
 
     #[test]
     fn an_absent_invalid_or_management_less_set_refuses_execution() {
-        assert_eq!(ProtectedSet::NotConfigured.ready_for_execution(), Err("protected_set_not_configured".to_string()));
+        assert_eq!(
+            ProtectedSet::NotConfigured.ready_for_execution(),
+            Err("protected_set_not_configured".to_string())
+        );
         for raw in [
             "protected_flows: {version: 2, entries: []}",
             "protected_flows: {version: 1, entries: [{name: a, role: boss, network: 10.0.0.1}]}",
@@ -879,8 +1048,13 @@ mod tests {
             assert!(matches!(set, ProtectedSet::Invalid(_)), "{raw}: {set:?}");
             assert_eq!(set.ready_for_execution(), Err("protected_set_invalid".to_string()));
         }
-        let no_mgmt = ProtectedSet::parse("protected_flows: {version: 1, entries: [{name: a, role: mission, network: 10.0.0.1}]}");
-        assert_eq!(no_mgmt.ready_for_execution(), Err("protected_set_has_no_management_entry".to_string()));
+        let no_mgmt = ProtectedSet::parse(
+            "protected_flows: {version: 1, entries: [{name: a, role: mission, network: 10.0.0.1}]}",
+        );
+        assert_eq!(
+            no_mgmt.ready_for_execution(),
+            Err("protected_set_has_no_management_entry".to_string())
+        );
     }
 
     fn evidence_dir(tag: &str) -> std::path::PathBuf {
@@ -905,85 +1079,273 @@ mod tests {
         let good = json!({"schema": DECOY_EVIDENCE_SCHEMA, "boot_id": "abc-1", "observed_epoch": now - 10.0, "separation": "network_namespace", "decoy_ports": [12222], "ingress_interface": "lan0",
             "ingress_path_check": {"result": "reachable", "checked_epoch": now - 5.0, "via_interface": "lan0", "decoy_ports": [12222]}});
         let path = write_evidence(&dir, &good);
-        assert_eq!(check_decoy_evidence(&path, &DecoyEvidenceOwner::Unset, 600, 12222, "lan0", now, "abc-1"), Ok(()));
-        assert_eq!(check_decoy_evidence(&path, &DecoyEvidenceOwner::Unset, 600, 12222, "lan0", now, "abc-2"), Err("decoy_separation_evidence_other_boot".to_string()));
-        assert_eq!(check_decoy_evidence(&path, &DecoyEvidenceOwner::Unset, 600, 18080, "lan0", now, "abc-1"), Err("decoy_port_not_in_evidence".to_string()));
-        assert_eq!(check_decoy_evidence(&path, &DecoyEvidenceOwner::Unset, 5, 12222, "lan0", now, "abc-1"), Err("decoy_separation_evidence_stale".to_string()));
+        assert_eq!(
+            check_decoy_evidence(
+                &path,
+                &DecoyEvidenceOwner::Unset,
+                600,
+                12222,
+                "lan0",
+                now,
+                "abc-1"
+            ),
+            Ok(())
+        );
+        assert_eq!(
+            check_decoy_evidence(
+                &path,
+                &DecoyEvidenceOwner::Unset,
+                600,
+                12222,
+                "lan0",
+                now,
+                "abc-2"
+            ),
+            Err("decoy_separation_evidence_other_boot".to_string())
+        );
+        assert_eq!(
+            check_decoy_evidence(
+                &path,
+                &DecoyEvidenceOwner::Unset,
+                600,
+                18080,
+                "lan0",
+                now,
+                "abc-1"
+            ),
+            Err("decoy_port_not_in_evidence".to_string())
+        );
+        assert_eq!(
+            check_decoy_evidence(
+                &path,
+                &DecoyEvidenceOwner::Unset,
+                5,
+                12222,
+                "lan0",
+                now,
+                "abc-1"
+            ),
+            Err("decoy_separation_evidence_stale".to_string())
+        );
         // The policy cannot raise the age bound past the Edge constant.
         let mut old = good.clone();
         old["observed_epoch"] = json!(now - 7200.0);
         let path = write_evidence(&dir, &old);
-        assert_eq!(check_decoy_evidence(&path, &DecoyEvidenceOwner::Unset, 999_999, 12222, "lan0", now, "abc-1"), Err("decoy_separation_evidence_stale".to_string()));
+        assert_eq!(
+            check_decoy_evidence(
+                &path,
+                &DecoyEvidenceOwner::Unset,
+                999_999,
+                12222,
+                "lan0",
+                now,
+                "abc-1"
+            ),
+            Err("decoy_separation_evidence_stale".to_string())
+        );
         let mut none = good.clone();
         none["separation"] = json!("same_host");
         let path = write_evidence(&dir, &none);
-        assert_eq!(check_decoy_evidence(&path, &DecoyEvidenceOwner::Unset, 600, 12222, "lan0", now, "abc-1"), Err("decoy_separation_not_established".to_string()));
-        assert_eq!(check_decoy_evidence("", &DecoyEvidenceOwner::Unset, 600, 12222, "lan0", now, "abc-1"), Err("decoy_separation_evidence_not_configured".to_string()));
         assert_eq!(
-            check_decoy_evidence(&dir.join("absent.json").to_string_lossy(), &DecoyEvidenceOwner::Unset, 600, 12222, "lan0", now, "abc-1"),
+            check_decoy_evidence(
+                &path,
+                &DecoyEvidenceOwner::Unset,
+                600,
+                12222,
+                "lan0",
+                now,
+                "abc-1"
+            ),
+            Err("decoy_separation_not_established".to_string())
+        );
+        assert_eq!(
+            check_decoy_evidence(
+                "",
+                &DecoyEvidenceOwner::Unset,
+                600,
+                12222,
+                "lan0",
+                now,
+                "abc-1"
+            ),
+            Err("decoy_separation_evidence_not_configured".to_string())
+        );
+        assert_eq!(
+            check_decoy_evidence(
+                &dir.join("absent.json").to_string_lossy(),
+                &DecoyEvidenceOwner::Unset,
+                600,
+                12222,
+                "lan0",
+                now,
+                "abc-1"
+            ),
             Err("decoy_separation_evidence_missing".to_string())
         );
         // The real ingress path must have been checked, for this interface
         // and port, recently, and found reachable.
         for (patch, reason) in [
             (json!(null), "decoy_ingress_path_unverified"),
-            (json!({"result": "unreachable", "checked_epoch": now - 5.0, "via_interface": "lan0", "decoy_ports": [12222]}), "decoy_ingress_path_unreachable"),
-            (json!({"result": "reachable", "checked_epoch": now - 5.0, "via_interface": "wan0", "decoy_ports": [12222]}), "decoy_ingress_path_unverified"),
-            (json!({"result": "reachable", "checked_epoch": now - 5.0, "via_interface": "lan0", "decoy_ports": [18080]}), "decoy_ingress_path_unverified"),
-            (json!({"result": "reachable", "checked_epoch": now - 7200.0, "via_interface": "lan0", "decoy_ports": [12222]}), "decoy_ingress_path_check_stale"),
+            (
+                json!({"result": "unreachable", "checked_epoch": now - 5.0, "via_interface": "lan0", "decoy_ports": [12222]}),
+                "decoy_ingress_path_unreachable",
+            ),
+            (
+                json!({"result": "reachable", "checked_epoch": now - 5.0, "via_interface": "wan0", "decoy_ports": [12222]}),
+                "decoy_ingress_path_unverified",
+            ),
+            (
+                json!({"result": "reachable", "checked_epoch": now - 5.0, "via_interface": "lan0", "decoy_ports": [18080]}),
+                "decoy_ingress_path_unverified",
+            ),
+            (
+                json!({"result": "reachable", "checked_epoch": now - 7200.0, "via_interface": "lan0", "decoy_ports": [12222]}),
+                "decoy_ingress_path_check_stale",
+            ),
         ] {
             let mut body = good.clone();
             body["ingress_path_check"] = patch;
             let path = write_evidence(&dir, &body);
-            assert_eq!(check_decoy_evidence(&path, &DecoyEvidenceOwner::Unset, 600, 12222, "lan0", now, "abc-1"), Err(reason.to_string()));
+            assert_eq!(
+                check_decoy_evidence(
+                    &path,
+                    &DecoyEvidenceOwner::Unset,
+                    600,
+                    12222,
+                    "lan0",
+                    now,
+                    "abc-1"
+                ),
+                Err(reason.to_string())
+            );
         }
         // Evidence for another ingress interface does not count here.
         let path = write_evidence(&dir, &good);
-        assert_eq!(check_decoy_evidence(&path, &DecoyEvidenceOwner::Unset, 600, 12222, "wan0", now, "abc-1"), Err("decoy_evidence_other_interface".to_string()));
+        assert_eq!(
+            check_decoy_evidence(
+                &path,
+                &DecoyEvidenceOwner::Unset,
+                600,
+                12222,
+                "wan0",
+                now,
+                "abc-1"
+            ),
+            Err("decoy_evidence_other_interface".to_string())
+        );
         // A world-writable evidence file is not trusted.
         use std::os::unix::fs::PermissionsExt;
         let path = write_evidence(&dir, &good);
         fs::set_permissions(&path, fs::Permissions::from_mode(0o666)).unwrap();
         assert_eq!(
-            check_decoy_evidence(&path, &DecoyEvidenceOwner::Unset, 600, 12222, "lan0", now, "abc-1"),
+            check_decoy_evidence(
+                &path,
+                &DecoyEvidenceOwner::Unset,
+                600,
+                12222,
+                "lan0",
+                now,
+                "abc-1"
+            ),
             Err("decoy_separation_evidence_untrusted:group_or_world_writable".to_string())
         );
         let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
-    fn the_decoy_evidence_owner_resolves_from_a_uid_or_a_known_account_and_fails_closed_otherwise() {
+    fn the_decoy_evidence_owner_resolves_from_a_uid_or_a_known_account_and_fails_closed_otherwise()
+    {
         let lookup = |name: &str| (name == "azdecoyproof").then_some(1234);
-        assert_eq!(DecoyEvidenceOwner::resolve_with(None, lookup), DecoyEvidenceOwner::Unset);
-        assert_eq!(DecoyEvidenceOwner::resolve_with(Some("990"), lookup), DecoyEvidenceOwner::Uid(990));
-        assert_eq!(DecoyEvidenceOwner::resolve_with(Some(" azdecoyproof "), lookup), DecoyEvidenceOwner::Uid(1234));
-        assert_eq!(DecoyEvidenceOwner::resolve_with(Some(""), lookup), DecoyEvidenceOwner::Unresolved("empty"));
-        assert_eq!(DecoyEvidenceOwner::resolve_with(Some("nosuchuser"), lookup), DecoyEvidenceOwner::Unresolved("unknown_account"));
-        assert_eq!(DecoyEvidenceOwner::resolve_with(Some("4294967295"), lookup), DecoyEvidenceOwner::Unresolved("invalid_uid"));
-        assert_eq!(DecoyEvidenceOwner::resolve_with(Some("99999999999"), lookup), DecoyEvidenceOwner::Unresolved("invalid_uid"));
-        assert_eq!(DecoyEvidenceOwner::resolve_with(Some("-5"), lookup), DecoyEvidenceOwner::Unresolved("invalid_name"));
-        assert_eq!(DecoyEvidenceOwner::resolve_with(Some("Az Decoy"), lookup), DecoyEvidenceOwner::Unresolved("invalid_name"));
+        assert_eq!(
+            DecoyEvidenceOwner::resolve_with(None, lookup),
+            DecoyEvidenceOwner::Unset
+        );
+        assert_eq!(
+            DecoyEvidenceOwner::resolve_with(Some("990"), lookup),
+            DecoyEvidenceOwner::Uid(990)
+        );
+        assert_eq!(
+            DecoyEvidenceOwner::resolve_with(Some(" azdecoyproof "), lookup),
+            DecoyEvidenceOwner::Uid(1234)
+        );
+        assert_eq!(
+            DecoyEvidenceOwner::resolve_with(Some(""), lookup),
+            DecoyEvidenceOwner::Unresolved("empty")
+        );
+        assert_eq!(
+            DecoyEvidenceOwner::resolve_with(Some("nosuchuser"), lookup),
+            DecoyEvidenceOwner::Unresolved("unknown_account")
+        );
+        assert_eq!(
+            DecoyEvidenceOwner::resolve_with(Some("4294967295"), lookup),
+            DecoyEvidenceOwner::Unresolved("invalid_uid")
+        );
+        assert_eq!(
+            DecoyEvidenceOwner::resolve_with(Some("99999999999"), lookup),
+            DecoyEvidenceOwner::Unresolved("invalid_uid")
+        );
+        assert_eq!(
+            DecoyEvidenceOwner::resolve_with(Some("-5"), lookup),
+            DecoyEvidenceOwner::Unresolved("invalid_name")
+        );
+        assert_eq!(
+            DecoyEvidenceOwner::resolve_with(Some("Az Decoy"), lookup),
+            DecoyEvidenceOwner::Unresolved("invalid_name")
+        );
         // The real account database: root is uid 0 everywhere.
-        assert_eq!(DecoyEvidenceOwner::resolve(Some("root")), DecoyEvidenceOwner::Uid(0));
-        assert_eq!(DecoyEvidenceOwner::resolve(Some("az-no-such-account-x")), DecoyEvidenceOwner::Unresolved("unknown_account"));
+        assert_eq!(
+            DecoyEvidenceOwner::resolve(Some("root")),
+            DecoyEvidenceOwner::Uid(0)
+        );
+        assert_eq!(
+            DecoyEvidenceOwner::resolve(Some("az-no-such-account-x")),
+            DecoyEvidenceOwner::Unresolved("unknown_account")
+        );
         assert_eq!(DecoyEvidenceOwner::Unset.status(), "root_or_core_user");
         assert_eq!(DecoyEvidenceOwner::Uid(1234).status(), "uid:1234");
-        assert_eq!(DecoyEvidenceOwner::Unresolved("unknown_account").status(), "unresolved:unknown_account:redirect_refused");
+        assert_eq!(
+            DecoyEvidenceOwner::Unresolved("unknown_account").status(),
+            "unresolved:unknown_account:redirect_refused"
+        );
     }
 
     #[test]
     fn the_decoy_reachability_mode_defaults_to_the_probe_and_fails_closed_on_an_unknown_value() {
         assert_eq!(DecoyReachability::resolve(None), DecoyReachability::Probe);
-        assert_eq!(DecoyReachability::resolve(Some("probe")), DecoyReachability::Probe);
-        assert_eq!(DecoyReachability::resolve(Some(" evidence ")), DecoyReachability::Evidence);
-        assert_eq!(DecoyReachability::resolve(Some("")), DecoyReachability::Invalid("empty"));
-        assert_eq!(DecoyReachability::resolve(Some("Evidence")), DecoyReachability::Invalid("unknown_value"));
-        assert_eq!(DecoyReachability::resolve(Some("off")), DecoyReachability::Invalid("unknown_value"));
+        assert_eq!(
+            DecoyReachability::resolve(Some("probe")),
+            DecoyReachability::Probe
+        );
+        assert_eq!(
+            DecoyReachability::resolve(Some(" evidence ")),
+            DecoyReachability::Evidence
+        );
+        assert_eq!(
+            DecoyReachability::resolve(Some("")),
+            DecoyReachability::Invalid("empty")
+        );
+        assert_eq!(
+            DecoyReachability::resolve(Some("Evidence")),
+            DecoyReachability::Invalid("unknown_value")
+        );
+        assert_eq!(
+            DecoyReachability::resolve(Some("off")),
+            DecoyReachability::Invalid("unknown_value")
+        );
         assert_eq!(DecoyReachability::Probe.status(), "probe");
         assert_eq!(DecoyReachability::Evidence.status(), "evidence");
-        assert_eq!(DecoyReachability::Invalid("unknown_value").status(), "invalid:unknown_value:redirect_refused");
-        assert_eq!(DecoyReachability::Evidence.check("az-no-such-if0", 1), Ok(()));
-        assert_eq!(DecoyReachability::Invalid("empty").check("lo", 1), Err("decoy_reachability_mode_invalid".to_string()));
+        assert_eq!(
+            DecoyReachability::Invalid("unknown_value").status(),
+            "invalid:unknown_value:redirect_refused"
+        );
+        assert_eq!(
+            DecoyReachability::Evidence.check("az-no-such-if0", 1),
+            Ok(())
+        );
+        assert_eq!(
+            DecoyReachability::Invalid("empty").check("lo", 1),
+            Err("decoy_reachability_mode_invalid".to_string())
+        );
     }
 
     #[test]
@@ -1002,27 +1364,59 @@ mod tests {
             return;
         }
         let core_euid = file_uid.wrapping_add(1);
-        let check = |owner: &DecoyEvidenceOwner| check_decoy_evidence_as(&path, owner, core_euid, 600, 12222, "lan0", now, "abc-1");
+        let check = |owner: &DecoyEvidenceOwner| {
+            check_decoy_evidence_as(&path, owner, core_euid, 600, 12222, "lan0", now, "abc-1")
+        };
         // Unset: as before, root or the core's user only.
-        assert_eq!(check(&DecoyEvidenceOwner::Unset), Err("decoy_separation_evidence_untrusted:untrusted_owner".to_string()));
+        assert_eq!(
+            check(&DecoyEvidenceOwner::Unset),
+            Err("decoy_separation_evidence_untrusted:untrusted_owner".to_string())
+        );
         // The configured owner matches the file's owner.
         assert_eq!(check(&DecoyEvidenceOwner::Uid(file_uid)), Ok(()));
         // Another uid is configured.
-        assert_eq!(check(&DecoyEvidenceOwner::Uid(file_uid.wrapping_add(2))), Err("decoy_separation_evidence_untrusted:untrusted_owner".to_string()));
+        assert_eq!(
+            check(&DecoyEvidenceOwner::Uid(file_uid.wrapping_add(2))),
+            Err("decoy_separation_evidence_untrusted:untrusted_owner".to_string())
+        );
         // Configured but unresolved: refused, even for a file root or the
         // core's own user would be trusted for.
-        assert_eq!(check(&DecoyEvidenceOwner::Unresolved("unknown_account")), Err("decoy_separation_evidence_untrusted:owner_unresolved".to_string()));
         assert_eq!(
-            check_decoy_evidence_as(&path, &DecoyEvidenceOwner::Unresolved("empty"), file_uid, 600, 12222, "lan0", now, "abc-1"),
+            check(&DecoyEvidenceOwner::Unresolved("unknown_account")),
+            Err("decoy_separation_evidence_untrusted:owner_unresolved".to_string())
+        );
+        assert_eq!(
+            check_decoy_evidence_as(
+                &path,
+                &DecoyEvidenceOwner::Unresolved("empty"),
+                file_uid,
+                600,
+                12222,
+                "lan0",
+                now,
+                "abc-1"
+            ),
             Err("decoy_separation_evidence_untrusted:owner_unresolved".to_string())
         );
         // The other checks still hold for the configured owner's file.
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(&path, fs::Permissions::from_mode(0o620)).unwrap();
-        assert_eq!(check(&DecoyEvidenceOwner::Uid(file_uid)), Err("decoy_separation_evidence_untrusted:group_or_world_writable".to_string()));
+        assert_eq!(
+            check(&DecoyEvidenceOwner::Uid(file_uid)),
+            Err("decoy_separation_evidence_untrusted:group_or_world_writable".to_string())
+        );
         let path = write_evidence(&dir, &json!({"schema": "other/v1"}));
         assert_eq!(
-            check_decoy_evidence_as(&path, &DecoyEvidenceOwner::Uid(file_uid), core_euid, 600, 12222, "lan0", now, "abc-1"),
+            check_decoy_evidence_as(
+                &path,
+                &DecoyEvidenceOwner::Uid(file_uid),
+                core_euid,
+                600,
+                12222,
+                "lan0",
+                now,
+                "abc-1"
+            ),
             Err("decoy_separation_evidence_invalid".to_string())
         );
         // The protected-flows declaration owned by the same user is not
@@ -1031,8 +1425,14 @@ mod tests {
         fs::write(&flows, "protected_flows: {version: 1, entries: [{name: m, role: management, network: 10.0.0.1}]}").unwrap();
         fs::set_permissions(&flows, fs::Permissions::from_mode(0o600)).unwrap();
         let flows = flows.to_string_lossy().into_owned();
-        assert_eq!(ProtectedSet::load_as(&flows, core_euid).status(), "invalid:untrusted_owner");
-        assert!(matches!(ProtectedSet::load_as(&flows, file_uid), ProtectedSet::Loaded(..)));
+        assert_eq!(
+            ProtectedSet::load_as(&flows, core_euid).status(),
+            "invalid:untrusted_owner"
+        );
+        assert!(matches!(
+            ProtectedSet::load_as(&flows, file_uid),
+            ProtectedSet::Loaded(..)
+        ));
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -1044,13 +1444,30 @@ mod tests {
         let port = listener.local_addr().unwrap().port();
         assert_eq!(interface_ipv4("lo"), Some(std::net::Ipv4Addr::LOCALHOST));
         assert_eq!(decoy_reachable("lo", port), Ok(()));
-        let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-        assert_eq!(decoy_reachable("lo", closed), Err("decoy_unreachable".to_string()));
-        assert_eq!(decoy_reachable("no-such-if0", port), Err("decoy_ingress_interface_has_no_ipv4".to_string()));
+        let closed = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        assert_eq!(
+            decoy_reachable("lo", closed),
+            Err("decoy_unreachable".to_string())
+        );
+        assert_eq!(
+            decoy_reachable("no-such-if0", port),
+            Err("decoy_ingress_interface_has_no_ipv4".to_string())
+        );
         // A non-loopback interface: the loopback-only listener is not where
         // traffic arriving there is delivered.
-        if let Some(name) = ["eth0", "ens3", "enp0s1"].into_iter().find(|n| interface_ipv4(n).is_some()) {
-            assert_eq!(decoy_reachable(name, port), Err("decoy_unreachable".to_string()), "{name}");
+        if let Some(name) = ["eth0", "ens3", "enp0s1"]
+            .into_iter()
+            .find(|n| interface_ipv4(n).is_some())
+        {
+            assert_eq!(
+                decoy_reachable(name, port),
+                Err("decoy_unreachable".to_string()),
+                "{name}"
+            );
         }
         drop(listener);
     }

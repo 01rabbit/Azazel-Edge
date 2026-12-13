@@ -179,7 +179,8 @@ def test_every_caller_defaults_to_the_private_directory():
     # The Web UI does not use ai-bridge.sock any more (Edge#471 stage 1): the
     # same variable defaults to the agent's manual_query socket there.
     assert 'os.environ.get("AZAZEL_AI_SOCKET", "/run/azazel-edge-agent-query/agent-query.sock")' in web_src
-    assert f'env::var("AZAZEL_AI_SOCKET").unwrap_or_else(|_| "{DEFAULT_SOCKET}".to_string())' in core_src
+    # cargo fmt may break the call across lines; compare without whitespace.
+    assert f'env::var("AZAZEL_AI_SOCKET").unwrap_or_else(|_|"{DEFAULT_SOCKET}".to_string())' in "".join(core_src.split())
     assert so03_alert_queue.unit_environment(CORE_UNIT)["AZAZEL_AI_SOCKET"] == DEFAULT_SOCKET
     assert "AZAZEL_AI_SOCKET" not in so03_alert_queue.unit_environment(UNIT)
     # The socket is not in the shared runtime directory.

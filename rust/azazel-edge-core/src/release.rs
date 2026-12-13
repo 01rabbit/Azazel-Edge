@@ -218,7 +218,11 @@ impl LeaseNow {
         Self {
             wall_epoch,
             boottime_ns: audit_chain::boottime_ns(),
-            boot_id: if boot_id.is_empty() { None } else { Some(boot_id) },
+            boot_id: if boot_id.is_empty() {
+                None
+            } else {
+                Some(boot_id)
+            },
         }
     }
 
@@ -279,7 +283,9 @@ pub fn lease_expiry(task: &ReleaseTask, now: &LeaseNow) -> Option<ExpiryClock> {
     let Some(due_boottime_ns) = task.due_boottime_ns else {
         return wall_passed.then_some(ExpiryClock::Legacy);
     };
-    if due_boottime_ns > i64::MAX as u64 || (!task.due_boot_id.is_empty() && !valid_boot_id(&task.due_boot_id)) {
+    if due_boottime_ns > i64::MAX as u64
+        || (!task.due_boot_id.is_empty() && !valid_boot_id(&task.due_boot_id))
+    {
         return Some(ExpiryClock::BootInvalid);
     }
     let (Some(boot_id), Some(boottime_ns)) = (now.boot_id.as_deref(), now.boottime_ns) else {
@@ -393,7 +399,10 @@ fn lock_ledger(path: &str) -> Result<LedgerGuard, String> {
         // No directory, so no ledger: nothing on disk to serialise.
         _ => None,
     };
-    Ok(LedgerGuard { _process: process, _file: file })
+    Ok(LedgerGuard {
+        _process: process,
+        _file: file,
+    })
 }
 
 /// Leases whose apply is running in this process. The sweep never releases
@@ -412,7 +421,11 @@ fn set_in_flight(task_id: &str, on: bool) {
 }
 
 fn in_flight(task_id: &str) -> bool {
-    IN_FLIGHT.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|id| id == task_id)
+    IN_FLIGHT
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .any(|id| id == task_id)
 }
 
 #[cfg(target_os = "linux")]
@@ -676,7 +689,11 @@ impl FlowScope {
             "{}>{}:{}:{}",
             self.source_ip,
             self.destination_ip,
-            if self.protocol.is_empty() { "any" } else { &self.protocol },
+            if self.protocol.is_empty() {
+                "any"
+            } else {
+                &self.protocol
+            },
             self.destination_port
         )
     }
@@ -699,7 +716,17 @@ pub fn build_flow_throttle_task(
     if protocol_has_port(&flow.protocol) != (flow.destination_port != 0) {
         return None;
     }
-    let mut task = build_release_task(trace_id, "redirect", "", &flow.source_ip, flow.destination_port.max(1), 1, 0, ttl_sec, now)?;
+    let mut task = build_release_task(
+        trace_id,
+        "redirect",
+        "",
+        &flow.source_ip,
+        flow.destination_port.max(1),
+        1,
+        0,
+        ttl_sec,
+        now,
+    )?;
     let resource_key = format!("nft:inet:azazel_edge:{THROTTLE_CHAIN}:{}", flow.key());
     let seed = format!("{trace_id}|throttle|{resource_key}");
     task.task_id = format!("release-{:016x}", fnv1a64(seed.as_bytes()));
@@ -731,10 +758,24 @@ pub fn build_flow_redirect_task(
     ttl_sec: u64,
     now: &LeaseNow,
 ) -> Option<ReleaseTask> {
-    if flow.protocol != "tcp" || flow.destination_port == 0 || redirect_port == 0 || !valid_interface(iface) {
+    if flow.protocol != "tcp"
+        || flow.destination_port == 0
+        || redirect_port == 0
+        || !valid_interface(iface)
+    {
         return None;
     }
-    let mut task = build_release_task(trace_id, "redirect", iface, &flow.source_ip, flow.destination_port, redirect_port, 0, ttl_sec, now)?;
+    let mut task = build_release_task(
+        trace_id,
+        "redirect",
+        iface,
+        &flow.source_ip,
+        flow.destination_port,
+        redirect_port,
+        0,
+        ttl_sec,
+        now,
+    )?;
     let resource_key = format!("nft:inet:azazel_edge:prerouting:{iface}:{}", flow.key());
     let seed = format!("{trace_id}|redirect|{resource_key}");
     task.task_id = format!("release-{:016x}", fnv1a64(seed.as_bytes()));
@@ -821,8 +862,16 @@ pub fn prepare_release_task(path: &str, task: &ReleaseTask) -> Result<(), String
 /// Replay guard, generation migration and capacity, for a task not yet in
 /// the ledger. Never forgets a terminal identity outside a checkpoint: an old
 /// provider event must not become executable again.
-fn admit_new_task(ledger: &mut ReleaseLedger, task: &ReleaseTask, now: &LeaseNow) -> Result<(), String> {
-    if let Some(existing) = ledger.tasks.iter().find(|item| item.task_id == task.task_id) {
+fn admit_new_task(
+    ledger: &mut ReleaseLedger,
+    task: &ReleaseTask,
+    now: &LeaseNow,
+) -> Result<(), String> {
+    if let Some(existing) = ledger
+        .tasks
+        .iter()
+        .find(|item| item.task_id == task.task_id)
+    {
         if same_task_identity(existing, task) {
             return Err(format!(
                 "release task already exists; replayed disruptive apply blocked (status={})",
@@ -831,11 +880,19 @@ fn admit_new_task(ledger: &mut ReleaseLedger, task: &ReleaseTask, now: &LeaseNow
         }
         return Err("release task id collision".to_string());
     }
-    if !task.event_key.is_empty() && ledger.tasks.iter().any(|item| item.event_key == task.event_key) {
-        return Err("this alert already led to a lease; replayed disruptive apply blocked".to_string());
+    if !task.event_key.is_empty()
+        && ledger
+            .tasks
+            .iter()
+            .any(|item| item.event_key == task.event_key)
+    {
+        return Err(
+            "this alert already led to a lease; replayed disruptive apply blocked".to_string(),
+        );
     }
     if ledger.checkpoint.generation > 0
-        && task.event_epoch.unwrap_or(task.created_epoch) <= ledger.checkpoint.replay_watermark_epoch
+        && task.event_epoch.unwrap_or(task.created_epoch)
+            <= ledger.checkpoint.replay_watermark_epoch
     {
         return Err("release task is at or before the ledger replay checkpoint; replayed disruptive apply blocked".to_string());
     }
@@ -843,13 +900,18 @@ fn admit_new_task(ledger: &mut ReleaseLedger, task: &ReleaseTask, now: &LeaseNow
         compact_ledger(ledger, now);
     }
     if ledger.tasks.len() >= ADMIT_MAX_TASKS || encoded_len(ledger) >= ADMIT_MAX_BYTES {
-        return Err("release ledger capacity reached; disruptive apply blocked (release continues)".to_string());
+        return Err(
+            "release ledger capacity reached; disruptive apply blocked (release continues)"
+                .to_string(),
+        );
     }
     Ok(())
 }
 
 fn encoded_len(ledger: &ReleaseLedger) -> u64 {
-    serde_json::to_vec(ledger).map(|v| v.len() as u64).unwrap_or(u64::MAX)
+    serde_json::to_vec(ledger)
+        .map(|v| v.len() as u64)
+        .unwrap_or(u64::MAX)
 }
 
 /// Generation migration: terminal tasks unchanged for `COMPACT_MIN_AGE_SEC`
@@ -868,7 +930,10 @@ fn compact_ledger(ledger: &mut ReleaseLedger, now: &LeaseNow) -> usize {
             && task.updated_epoch <= cutoff
             && !cooldown_may_be_running(task, current);
         if compactable {
-            let basis = task.event_epoch.unwrap_or(task.created_epoch).max(task.created_epoch);
+            let basis = task
+                .event_epoch
+                .unwrap_or(task.created_epoch)
+                .max(task.created_epoch);
             if basis > watermark {
                 watermark = basis;
             }
@@ -879,7 +944,10 @@ fn compact_ledger(ledger: &mut ReleaseLedger, now: &LeaseNow) -> usize {
     if removed > 0 {
         ledger.checkpoint.generation = ledger.checkpoint.generation.saturating_add(1);
         ledger.checkpoint.replay_watermark_epoch = watermark;
-        ledger.checkpoint.compacted_total = ledger.checkpoint.compacted_total.saturating_add(removed as u64);
+        ledger.checkpoint.compacted_total = ledger
+            .checkpoint
+            .compacted_total
+            .saturating_add(removed as u64);
         ledger.checkpoint.last_compacted_epoch = now_epoch;
     }
     removed
@@ -895,7 +963,11 @@ fn cooldown_may_be_running(task: &ReleaseTask, now: &LeaseNow) -> bool {
     if now.wall_epoch < until + FLOW_COOLDOWN_SEC as f64 {
         return true;
     }
-    match (task.cooldown_until_boottime_ns, now.boottime_ns, now.boot_id.as_deref()) {
+    match (
+        task.cooldown_until_boottime_ns,
+        now.boottime_ns,
+        now.boot_id.as_deref(),
+    ) {
         (Some(end), Some(mono), Some(boot)) if boot == task.cooldown_boot_id => mono < end,
         _ => false,
     }
@@ -910,7 +982,10 @@ fn record_cooldown(task: &mut ReleaseTask, until_wall: f64, now: &LeaseNow) {
     task.cooldown_recorded_epoch = Some(now.wall_epoch);
     match (now.boottime_ns, now.boot_id.as_deref()) {
         (Some(mono), Some(boot)) if valid_boot_id(boot) => {
-            task.cooldown_until_boottime_ns = Some(mono.saturating_add((remaining * 1e9) as u64).min(i64::MAX as u64));
+            task.cooldown_until_boottime_ns = Some(
+                mono.saturating_add((remaining * 1e9) as u64)
+                    .min(i64::MAX as u64),
+            );
             task.cooldown_boot_id = boot.to_string();
         }
         _ => {
@@ -932,7 +1007,11 @@ fn cooldown_running(task: &mut ReleaseTask, now: &LeaseNow) -> (Option<f64>, boo
     let Some(until_wall) = task.cooldown_until_epoch else {
         return (None, false);
     };
-    if let (Some(end), Some(mono), Some(boot)) = (task.cooldown_until_boottime_ns, now.boottime_ns, now.boot_id.as_deref()) {
+    if let (Some(end), Some(mono), Some(boot)) = (
+        task.cooldown_until_boottime_ns,
+        now.boottime_ns,
+        now.boot_id.as_deref(),
+    ) {
         if boot == task.cooldown_boot_id {
             return if mono < end {
                 (Some(now.wall_epoch + (end - mono) as f64 / 1e9), false)
@@ -941,12 +1020,18 @@ fn cooldown_running(task: &mut ReleaseTask, now: &LeaseNow) -> (Option<f64>, boo
             };
         }
     }
-    let recorded = task.cooldown_recorded_epoch.unwrap_or(until_wall - FLOW_COOLDOWN_SEC as f64);
+    let recorded = task
+        .cooldown_recorded_epoch
+        .unwrap_or(until_wall - FLOW_COOLDOWN_SEC as f64);
     let stepped_back = now.wall_epoch < recorded - 1.0;
     if now.wall_epoch >= until_wall && !stepped_back {
         return (None, false);
     }
-    let remaining = if stepped_back { FLOW_COOLDOWN_SEC as f64 } else { (until_wall - now.wall_epoch).min(FLOW_COOLDOWN_SEC as f64) };
+    let remaining = if stepped_back {
+        FLOW_COOLDOWN_SEC as f64
+    } else {
+        (until_wall - now.wall_epoch).min(FLOW_COOLDOWN_SEC as f64)
+    };
     let anchored = now.boottime_ns.is_some() && now.boot_id.is_some();
     if anchored {
         record_cooldown(task, now.wall_epoch + remaining, now);
@@ -964,10 +1049,19 @@ pub enum Admission {
     /// applied. The new task's identity is kept as a `merged` tombstone so a
     /// replay of the same alert is refused. `held` is the lease in force
     /// (its owner, strength and rollback are what the event reports).
-    Extended { task_id: String, due_epoch: f64, extensions: u32, held: Box<ReleaseTask> },
+    Extended {
+        task_id: String,
+        due_epoch: f64,
+        extensions: u32,
+        held: Box<ReleaseTask>,
+    },
     /// An active lease of the same resource already lasts at least as long
     /// as this alert would ask; nothing changes but the tombstone.
-    AlreadyHeld { task_id: String, due_epoch: f64, held: Box<ReleaseTask> },
+    AlreadyHeld {
+        task_id: String,
+        due_epoch: f64,
+        held: Box<ReleaseTask>,
+    },
     /// The flow used up its lease family and is in cooldown until
     /// `until_epoch`: nothing is applied and nothing is written (the alert
     /// executed nothing, so there is nothing a replay could repeat).
@@ -979,7 +1073,13 @@ pub enum Admission {
 /// at once, one lease per resource (a new alert for a held resource extends
 /// it at most `MAX_LEASE_EXTENSIONS` times), and a family of leases of one
 /// resource bounded to `MAX_CUMULATIVE_LEASE_SEC` from its first lease.
-pub fn admit_release_task(path: &str, task: &ReleaseTask, legacy_traces: &[String], ttl_sec: u64, now: &LeaseNow) -> Result<Admission, String> {
+pub fn admit_release_task(
+    path: &str,
+    task: &ReleaseTask,
+    legacy_traces: &[String],
+    ttl_sec: u64,
+    now: &LeaseNow,
+) -> Result<Admission, String> {
     validate_task(task)?;
     validate_now(now.wall_epoch)?;
     let now_epoch = now.wall_epoch;
@@ -991,7 +1091,10 @@ pub fn admit_release_task(path: &str, task: &ReleaseTask, legacy_traces: &[Strin
     // alert and that action): a task without an event key is such a task.
     if legacy_traces.iter().any(|t| {
         ledger.checkpoint.legacy_trace_ids.contains(t)
-            || ledger.tasks.iter().any(|item| item.event_key.is_empty() && item.trace_id == *t)
+            || ledger
+                .tasks
+                .iter()
+                .any(|item| item.event_key.is_empty() && item.trace_id == *t)
     }) {
         return Err("this alert already led to a lease under the previous core; replayed disruptive apply blocked".to_string());
     }
@@ -1026,10 +1129,16 @@ pub fn admit_release_task(path: &str, task: &ReleaseTask, legacy_traces: &[Strin
         // still being cleared is not held: nothing acts on new connections.
         // It is neither extended nor rescheduled; the alert is refused.
         if held.rule_removed_epoch.is_some() {
-            return Err("resource is being released (redirected connections not yet cleared); not extended".to_string());
+            return Err(
+                "resource is being released (redirected connections not yet cleared); not extended"
+                    .to_string(),
+            );
         }
         if held.status != "active" {
-            return Err(format!("resource has an unconfirmed lease (status={}); not extended", held.status));
+            return Err(format!(
+                "resource has an unconfirmed lease (status={}); not extended",
+                held.status
+            ));
         }
         let family = held.family_started_epoch.unwrap_or(held.created_epoch);
         let cap = family + MAX_CUMULATIVE_LEASE_SEC as f64;
@@ -1045,7 +1154,11 @@ pub fn admit_release_task(path: &str, task: &ReleaseTask, legacy_traces: &[Strin
             // Held long enough already: record the alert, change nothing.
             ledger.tasks.push(tombstone);
             save_ledger(path, &mut ledger)?;
-            return Ok(Admission::AlreadyHeld { task_id: held.task_id.clone(), due_epoch: held.due_epoch, held: Box::new(held) });
+            return Ok(Admission::AlreadyHeld {
+                task_id: held.task_id.clone(),
+                due_epoch: held.due_epoch,
+                held: Box::new(held),
+            });
         }
         if held.extensions >= MAX_LEASE_EXTENSIONS {
             return Err("lease extension limit reached".to_string());
@@ -1054,7 +1167,9 @@ pub fn admit_release_task(path: &str, task: &ReleaseTask, legacy_traces: &[Strin
         // boot only; in another boot or unreadable, it is not extended.
         let added_ns = ((new_due - held.due_epoch) * 1e9) as u64;
         let due_boottime_ns = match (held.due_boottime_ns, now.boot_id.as_deref()) {
-            (Some(due), Some(boot)) if boot == held.due_boot_id => Some(due.saturating_add(added_ns).min(i64::MAX as u64)),
+            (Some(due), Some(boot)) if boot == held.due_boot_id => {
+                Some(due.saturating_add(added_ns).min(i64::MAX as u64))
+            }
             (None, _) => None,
             _ => return Err("lease belongs to another boot; not extended".to_string()),
         };
@@ -1072,10 +1187,19 @@ pub fn admit_release_task(path: &str, task: &ReleaseTask, legacy_traces: &[Strin
         let task_id = item.task_id.clone();
         let held = Box::new(item.clone());
         save_ledger(path, &mut ledger)?;
-        return Ok(Admission::Extended { task_id, due_epoch: new_due, extensions, held });
+        return Ok(Admission::Extended {
+            task_id,
+            due_epoch: new_due,
+            extensions,
+            held,
+        });
     }
 
-    let held = ledger.tasks.iter().filter(|item| eligible_status(&item.status)).count();
+    let held = ledger
+        .tasks
+        .iter()
+        .filter(|item| eligible_status(&item.status))
+        .count();
     if held >= MAX_ACTIVE_LEASES {
         return Err("active lease limit reached; restriction not widened".to_string());
     }
@@ -1088,7 +1212,9 @@ pub fn admit_release_task(path: &str, task: &ReleaseTask, legacy_traces: &[Strin
         .filter(|item| same_flow(item, task) && item.status != "merged")
         .filter_map(|item| item.family_started_epoch.or(Some(item.created_epoch)))
         .filter(|start| now_epoch - start < MAX_CUMULATIVE_LEASE_SEC as f64)
-        .fold(None, |acc: Option<f64>, start| Some(acc.map_or(start, |a| a.min(start))));
+        .fold(None, |acc: Option<f64>, start| {
+            Some(acc.map_or(start, |a| a.min(start)))
+        });
     let family_start = family.unwrap_or(now_epoch);
     let cap = family_start + MAX_CUMULATIVE_LEASE_SEC as f64;
     let mut admitted = task.clone();
@@ -1102,7 +1228,9 @@ pub fn admit_release_task(path: &str, task: &ReleaseTask, legacy_traces: &[Strin
                 .tasks
                 .iter_mut()
                 .filter(|item| same_flow(item, task) && item.status != "merged")
-                .filter(|item| item.family_started_epoch.unwrap_or(item.created_epoch) == family_start)
+                .filter(|item| {
+                    item.family_started_epoch.unwrap_or(item.created_epoch) == family_start
+                })
                 .max_by(|a, b| a.created_epoch.total_cmp(&b.created_epoch))
             {
                 record_cooldown(last, until, now);
@@ -1132,7 +1260,12 @@ pub fn admit_release_task(path: &str, task: &ReleaseTask, legacy_traces: &[Strin
 /// owned state did not read back as planned) is released at once: it
 /// becomes `uncertain` and due now, so the next sweep deletes whatever owned
 /// state exists and verifies its absence. It is never left to its TTL.
-pub fn abandon_release_task(path: &str, task_id: &str, reason: &str, now: &LeaseNow) -> Result<(), String> {
+pub fn abandon_release_task(
+    path: &str,
+    task_id: &str,
+    reason: &str,
+    now: &LeaseNow,
+) -> Result<(), String> {
     validate_now(now.wall_epoch)?;
     let _guard = lock_ledger(path)?;
     set_in_flight(task_id, false);
@@ -1143,7 +1276,10 @@ pub fn abandon_release_task(path: &str, task_id: &str, reason: &str, now: &Lease
         .find(|item| item.task_id == task_id)
         .ok_or_else(|| "release task missing".to_string())?;
     if task.status != "prepared" {
-        return Err(format!("invalid release lifecycle transition {} -> uncertain", task.status));
+        return Err(format!(
+            "invalid release lifecycle transition {} -> uncertain",
+            task.status
+        ));
     }
     make_due_now(task, now);
     task.status = "uncertain".to_string();
@@ -1158,7 +1294,9 @@ fn make_due_now(task: &mut ReleaseTask, now: &LeaseNow) {
     task.updated_epoch = now.wall_epoch;
     if task.due_boottime_ns.is_some() {
         match (now.boottime_ns, now.boot_id.as_deref()) {
-            (Some(boottime), Some(boot)) if boot == task.due_boot_id => task.due_boottime_ns = Some(boottime),
+            (Some(boottime), Some(boot)) if boot == task.due_boot_id => {
+                task.due_boottime_ns = Some(boottime)
+            }
             // Another boot or unreadable: the monotonic deadline already
             // counts as passed (lease_expiry).
             _ => {}
@@ -1202,7 +1340,11 @@ pub fn ledger_capacity(path: &str) -> Result<Value, String> {
 fn capacity_value(ledger: &ReleaseLedger) -> Value {
     let bytes = encoded_len(ledger);
     let tasks = ledger.tasks.len();
-    let held = ledger.tasks.iter().filter(|t| eligible_status(&t.status)).count();
+    let held = ledger
+        .tasks
+        .iter()
+        .filter(|t| eligible_status(&t.status))
+        .count();
     let state = if tasks >= ADMIT_MAX_TASKS || bytes >= ADMIT_MAX_BYTES {
         "full"
     } else if tasks >= COMPACT_AT_TASKS || bytes >= COMPACT_AT_BYTES {
@@ -1251,7 +1393,10 @@ pub fn owned_state_matches_plan(task: &ReleaseTask) -> Result<bool, String> {
     owned_state_matches_plan_with_runner(task, &SystemReleaseCommandRunner)
 }
 
-pub fn owned_state_matches_plan_with_runner<R: ReleaseCommandRunner>(task: &ReleaseTask, runner: &R) -> Result<bool, String> {
+pub fn owned_state_matches_plan_with_runner<R: ReleaseCommandRunner>(
+    task: &ReleaseTask,
+    runner: &R,
+) -> Result<bool, String> {
     match owned_nft_chain(task) {
         Some(chain) => {
             let rules = nft_owned_rules(task, chain, runner)?;
@@ -1459,7 +1604,8 @@ pub fn process_due_releases_with_runner<R: ReleaseCommandRunner>(
                     {
                         task.updated_epoch = now_epoch;
                         task.attempts = task.attempts.saturating_add(1);
-                        task.last_error = format!("ambiguous_newer_owner:{newer_id}:{newer_status}");
+                        task.last_error =
+                            format!("ambiguous_newer_owner:{newer_id}:{newer_status}");
                         schedule_retry(task, now);
                     }
                     let mut outcome = outcome_for(
@@ -1516,7 +1662,9 @@ pub fn process_due_releases_with_runner<R: ReleaseCommandRunner>(
                 }
                 Ok(outcome) => {
                     task.last_error = bounded_error(&outcome.errors.join("; "));
-                    if outcome.result == "connections_not_cleared" && task.rule_removed_epoch.is_none() {
+                    if outcome.result == "connections_not_cleared"
+                        && task.rule_removed_epoch.is_none()
+                    {
                         task.rule_removed_epoch = Some(now_epoch);
                     }
                     schedule_retry(task, now);
@@ -1576,7 +1724,11 @@ pub fn rollback_audit_path(ledger_path: &str) -> PathBuf {
 /// `started_monotonic_ns` / `started_boottime_ns` / `started_wall_epoch_ns`
 /// are read together just before the record is written. `expiry_clock` names
 /// the deadline that expired the lease.
-fn record_rollback_start(ledger_path: &str, task: &ReleaseTask, expiry_clock: ExpiryClock) -> Result<(), String> {
+fn record_rollback_start(
+    ledger_path: &str,
+    task: &ReleaseTask,
+    expiry_clock: ExpiryClock,
+) -> Result<(), String> {
     let monotonic = audit_chain::monotonic_ns();
     let boottime = audit_chain::boottime_ns();
     let wall = audit_chain::wall_epoch_ns();
@@ -1587,7 +1739,10 @@ fn record_rollback_start(ledger_path: &str, task: &ReleaseTask, expiry_clock: Ex
         Value::Null
     };
     let mut fields = Map::new();
-    fields.insert("ts".into(), json!(audit_chain::iso_utc_millis(wall.unwrap_or(0))));
+    fields.insert(
+        "ts".into(),
+        json!(audit_chain::iso_utc_millis(wall.unwrap_or(0))),
+    );
     fields.insert("kind".into(), json!(ROLLBACK_STARTED_KIND));
     fields.insert("trace_id".into(), json!(task.trace_id));
     fields.insert("source".into(), json!(ROLLBACK_AUDIT_SOURCE));
@@ -1601,9 +1756,16 @@ fn record_rollback_start(ledger_path: &str, task: &ReleaseTask, expiry_clock: Ex
     fields.insert("lease_due_epoch_ns".into(), lease_due_epoch_ns);
     fields.insert(
         "lease_clock".into(),
-        json!(if task.due_boottime_ns.is_some() { "earlier_of_wall_clock_and_boottime" } else { "wall_clock" }),
+        json!(if task.due_boottime_ns.is_some() {
+            "earlier_of_wall_clock_and_boottime"
+        } else {
+            "wall_clock"
+        }),
     );
-    fields.insert("lease_due_boottime_ns".into(), task.due_boottime_ns.map(Value::from).unwrap_or(Value::Null));
+    fields.insert(
+        "lease_due_boottime_ns".into(),
+        task.due_boottime_ns.map(Value::from).unwrap_or(Value::Null),
+    );
     // A malformed boot id is not copied into the chain (it is bounded only by
     // the ledger size); the record says it was malformed instead.
     let lease_boot_id = if task.due_boot_id.is_empty() || valid_boot_id(&task.due_boot_id) {
@@ -1613,10 +1775,19 @@ fn record_rollback_start(ledger_path: &str, task: &ReleaseTask, expiry_clock: Ex
     };
     fields.insert("lease_boot_id".into(), json!(lease_boot_id));
     fields.insert("expiry_clock".into(), json!(expiry_clock.as_str()));
-    fields.insert("started_monotonic_ns".into(), monotonic.map(Value::from).unwrap_or(Value::Null));
-    fields.insert("started_boottime_ns".into(), boottime.map(Value::from).unwrap_or(Value::Null));
+    fields.insert(
+        "started_monotonic_ns".into(),
+        monotonic.map(Value::from).unwrap_or(Value::Null),
+    );
+    fields.insert(
+        "started_boottime_ns".into(),
+        boottime.map(Value::from).unwrap_or(Value::Null),
+    );
     fields.insert("boottime_clock".into(), json!("CLOCK_BOOTTIME"));
-    fields.insert("started_wall_epoch_ns".into(), wall.map(Value::from).unwrap_or(Value::Null));
+    fields.insert(
+        "started_wall_epoch_ns".into(),
+        wall.map(Value::from).unwrap_or(Value::Null),
+    );
     fields.insert("monotonic_clock".into(), json!("CLOCK_MONOTONIC"));
     fields.insert("boot_id".into(), json!(audit_chain::boot_id()));
     audit_chain::append(&rollback_audit_path(ledger_path), fields).map(|_| ())
@@ -1725,16 +1896,30 @@ fn tc_owned_state_present<R: ReleaseCommandRunner>(
     let own_major = u16::from_str_radix(task.tc_handle.trim_end_matches(':'), 16)
         .map_err(|_| "invalid tc ownership major")?;
     for item in items {
-        if !item.is_object() || item.get("kind").and_then(Value::as_str).filter(|s| !s.is_empty()).is_none()
-            || item.get("handle").and_then(Value::as_str).and_then(|h| tc_major(h, true)).is_none()
-            || item.get("root").is_some_and(|v| !v.is_boolean()) {
+        if !item.is_object()
+            || item
+                .get("kind")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .is_none()
+            || item
+                .get("handle")
+                .and_then(Value::as_str)
+                .and_then(|h| tc_major(h, true))
+                .is_none()
+            || item.get("root").is_some_and(|v| !v.is_boolean())
+        {
             return Err("tc qdisc readback has ambiguous identity".to_string());
         }
         let root = item.get("root").and_then(Value::as_bool) == Some(true);
-        if root { roots += 1; }
+        if root {
+            roots += 1;
+        }
         if let Some(parent) = item.get("parent") {
             let parent = parent.as_str().ok_or("tc qdisc parent is ambiguous")?;
-            if root { return Err("tc root unexpectedly claims a parent".to_string()); }
+            if root {
+                return Err("tc root unexpectedly claims a parent".to_string());
+            }
             let major = tc_major(parent, false).ok_or("tc qdisc parent is ambiguous")?;
             if major == own_major {
                 return Err("owned TBF has an unowned child qdisc; root delete refused".to_string());
@@ -1743,12 +1928,18 @@ fn tc_owned_state_present<R: ReleaseCommandRunner>(
             return Err("tc qdisc topology is ambiguous".to_string());
         }
         if root && item.get("handle").and_then(Value::as_str) == Some(task.tc_handle.as_str()) {
-            if owned.is_some() { return Err("tc ownership root is ambiguous".to_string()); }
+            if owned.is_some() {
+                return Err("tc ownership root is ambiguous".to_string());
+            }
             owned = Some(item);
         }
     }
-    if roots > 1 { return Err("tc readback contains multiple root qdiscs".to_string()); }
-    let Some(item) = owned else { return Ok(false); };
+    if roots > 1 {
+        return Err("tc readback contains multiple root qdiscs".to_string());
+    }
+    let Some(item) = owned else {
+        return Ok(false);
+    };
     if item.get("kind").and_then(Value::as_str) != Some("tbf") {
         return Err("tc ownership handle exists with unexpected qdisc kind".to_string());
     }
@@ -1762,10 +1953,13 @@ fn tc_owned_state_present<R: ReleaseCommandRunner>(
 // handle as absence. Qdisc handles have only a major; parents may have a minor.
 fn tc_major(value: &str, qdisc: bool) -> Option<u16> {
     let (major, minor) = value.split_once(':')?;
-    if major.is_empty() || major.len() > 4 || minor.len() > 4
+    if major.is_empty()
+        || major.len() > 4
+        || minor.len() > 4
         || (qdisc && !minor.is_empty())
         || !major.bytes().all(|b| b.is_ascii_hexdigit())
-        || !minor.bytes().all(|b| b.is_ascii_hexdigit()) {
+        || !minor.bytes().all(|b| b.is_ascii_hexdigit())
+    {
         return None;
     }
     u16::from_str_radix(major, 16).ok()
@@ -1782,7 +1976,14 @@ fn release_nft_rule<R: ReleaseCommandRunner>(
     let deviating = owned.iter().filter(|(_, planned)| !planned).count();
     if handles.is_empty() {
         let connections = clear_redirect_connections(task, runner);
-        return Ok(rule_absent_outcome(task, now_epoch, "owned_state_already_absent", 0, 0, connections));
+        return Ok(rule_absent_outcome(
+            task,
+            now_epoch,
+            "owned_state_already_absent",
+            0,
+            0,
+            connections,
+        ));
     }
 
     let mut command_count = 0_u32;
@@ -1841,7 +2042,14 @@ fn release_nft_rule<R: ReleaseCommandRunner>(
     // The rule is gone (verified above); connections it already redirected
     // live on in connection tracking. That is separate evidence.
     let connections = clear_redirect_connections(task, runner);
-    Ok(rule_absent_outcome(task, now_epoch, "rollback_applied_and_absence_verified", command_count, deviating, connections))
+    Ok(rule_absent_outcome(
+        task,
+        now_epoch,
+        "rollback_applied_and_absence_verified",
+        command_count,
+        deviating,
+        connections,
+    ))
 }
 
 /// The rule is verified absent. The lease is released only when the
@@ -1849,8 +2057,18 @@ fn release_nft_rule<R: ReleaseCommandRunner>(
 /// `not_applicable` for a restriction). Otherwise it stays eligible:
 /// `retry_pending` / `connections_not_cleared`, the rule's absence recorded
 /// apart (`rule_removed_epoch`), and the clean-up is retried with backoff.
-fn rule_absent_outcome(task: &ReleaseTask, now_epoch: f64, result: &str, command_count: u32, deviating: usize, connections: String) -> ReleaseOutcome {
-    if matches!(connections.as_str(), "cleared" | "none_found" | "not_applicable") {
+fn rule_absent_outcome(
+    task: &ReleaseTask,
+    now_epoch: f64,
+    result: &str,
+    command_count: u32,
+    deviating: usize,
+    connections: String,
+) -> ReleaseOutcome {
+    if matches!(
+        connections.as_str(),
+        "cleared" | "none_found" | "not_applicable"
+    ) {
         return outcome_for(
             task,
             now_epoch,
@@ -1869,7 +2087,9 @@ fn rule_absent_outcome(task: &ReleaseTask, now_epoch: f64, result: &str, command
         "connections_not_cleared",
         command_count,
         1,
-        vec![bounded_error(&format!("redirected connections not cleared: {connections}"))],
+        vec![bounded_error(&format!(
+            "redirected connections not cleared: {connections}"
+        ))],
         json!({"verified": false, "rule_absent": true, "owned_rule_count": 0, "deleted_deviating_rules": deviating, "existing_connections": connections}),
     )
 }
@@ -1882,18 +2102,34 @@ fn rule_absent_outcome(task: &ReleaseTask, now_epoch: f64, result: &str, command
 pub fn foreign_ct_mark_use<R: ReleaseCommandRunner>(runner: &R) -> Result<Option<String>, String> {
     let result = runner.run(&strings(&["nft", "-j", "list", "ruleset"]))?;
     if result.returncode != 0 {
-        return Err(format!("nft ruleset readback failed: {}", bounded_error(&result.stderr)));
+        return Err(format!(
+            "nft ruleset readback failed: {}",
+            bounded_error(&result.stderr)
+        ));
     }
-    let payload: Value = serde_json::from_str(&result.stdout).map_err(|e| format!("nft ruleset parse failed: {e}"))?;
-    let entries = payload.get("nftables").and_then(Value::as_array).ok_or_else(|| "nft ruleset missing nftables array".to_string())?;
+    let payload: Value = serde_json::from_str(&result.stdout)
+        .map_err(|e| format!("nft ruleset parse failed: {e}"))?;
+    let entries = payload
+        .get("nftables")
+        .and_then(Value::as_array)
+        .ok_or_else(|| "nft ruleset missing nftables array".to_string())?;
     fn uses_ct_mark(value: &Value) -> bool {
         match value {
             Value::Object(map) => {
-                if map.get("ct").and_then(|c| c.get("key")).and_then(Value::as_str) == Some("mark") {
+                if map
+                    .get("ct")
+                    .and_then(|c| c.get("key"))
+                    .and_then(Value::as_str)
+                    == Some("mark")
+                {
                     return true;
                 }
                 if let Some(xt) = map.get("xt") {
-                    if xt.get("name").and_then(Value::as_str).map_or(false, |n| n.eq_ignore_ascii_case("connmark")) {
+                    if xt
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .map_or(false, |n| n.eq_ignore_ascii_case("connmark"))
+                    {
                         return true;
                     }
                 }
@@ -1904,8 +2140,13 @@ pub fn foreign_ct_mark_use<R: ReleaseCommandRunner>(runner: &R) -> Result<Option
         }
     }
     for entry in entries {
-        let Some(rule) = entry.get("rule") else { continue };
-        let owned = rule.get("comment").and_then(Value::as_str).map_or(false, valid_owner_token);
+        let Some(rule) = entry.get("rule") else {
+            continue;
+        };
+        let owned = rule
+            .get("comment")
+            .and_then(Value::as_str)
+            .map_or(false, valid_owner_token);
         if !owned && rule.get("expr").map_or(false, uses_ct_mark) {
             return Ok(Some(format!(
                 "{}/{}/{}",
@@ -1944,17 +2185,47 @@ fn clear_redirect_connections<R: ReleaseCommandRunner>(task: &ReleaseTask, runne
     let mark = task.ct_mark.to_string();
     let argv = if task.mechanism == MECHANISM_NFT_FLOW_REDIRECT {
         // Only the connections this lease redirected: its mark and its tuple.
-        strings(&["conntrack", "-D", "-p", "tcp", "--orig-src", &task.source_ip, "--orig-dst", &task.destination_ip, "--dport", &port, "--mark", &mark])
+        strings(&[
+            "conntrack",
+            "-D",
+            "-p",
+            "tcp",
+            "--orig-src",
+            &task.source_ip,
+            "--orig-dst",
+            &task.destination_ip,
+            "--dport",
+            &port,
+            "--mark",
+            &mark,
+        ])
     } else {
         // A legacy redirect set no mark; its tuple is source and port only.
-        strings(&["conntrack", "-D", "-p", "tcp", "--orig-src", &task.source_ip, "--dport", &port])
+        strings(&[
+            "conntrack",
+            "-D",
+            "-p",
+            "tcp",
+            "--orig-src",
+            &task.source_ip,
+            "--dport",
+            &port,
+        ])
     };
     match runner.run(&argv) {
         Ok(result) if result.returncode == 0 => "cleared".to_string(),
         // conntrack exits 1 when no entry matched ("0 flow entries").
-        Ok(result) if result.returncode == 1 && result.stderr.contains(" 0 flow entries") => "none_found".to_string(),
-        Ok(result) => bounded_error(&format!("failed:exit={}:{}", result.returncode, result.stderr.trim())),
-        Err(error) if error.contains("not found in trusted directories") => "conntrack_unavailable".to_string(),
+        Ok(result) if result.returncode == 1 && result.stderr.contains(" 0 flow entries") => {
+            "none_found".to_string()
+        }
+        Ok(result) => bounded_error(&format!(
+            "failed:exit={}:{}",
+            result.returncode,
+            result.stderr.trim()
+        )),
+        Err(error) if error.contains("not found in trusted directories") => {
+            "conntrack_unavailable".to_string()
+        }
         Err(error) => bounded_error(&format!("failed:{error}")),
     }
 }
@@ -1974,10 +2245,22 @@ fn nft_owned_rules<R: ReleaseCommandRunner>(
     chain: &str,
     runner: &R,
 ) -> Result<Vec<(u64, bool)>, String> {
-    let argv = strings(&["nft", "-a", "-j", "list", "chain", "inet", "azazel_edge", chain]);
+    let argv = strings(&[
+        "nft",
+        "-a",
+        "-j",
+        "list",
+        "chain",
+        "inet",
+        "azazel_edge",
+        chain,
+    ]);
     let result = runner.run(&argv)?;
     if result.returncode != 0 {
-        return Err(format!("nft readback failed: {}", bounded_error(&result.stderr)));
+        return Err(format!(
+            "nft readback failed: {}",
+            bounded_error(&result.stderr)
+        ));
     }
     let payload: Value = serde_json::from_str(&result.stdout)
         .map_err(|e| format!("nft readback parse failed: {e}"))?;
@@ -2026,14 +2309,19 @@ fn nft_rule_identity_match(task: &ReleaseTask, rule: &Value) -> bool {
     if !ip_matches(match_value(exprs, family, "saddr"), &task.source_ip) {
         return false;
     }
-    if !task.destination_ip.is_empty() && !ip_matches(match_value(exprs, family, "daddr"), &task.destination_ip) {
+    if !task.destination_ip.is_empty()
+        && !ip_matches(match_value(exprs, family, "daddr"), &task.destination_ip)
+    {
         return false;
     }
     let port_of = |protocol: &str| match_value(exprs, protocol, "dport").and_then(value_u16);
     match task.mechanism.as_str() {
         MECHANISM_NFT_FLOW_LIMIT if protocol_has_port(&task.protocol) => {
             port_of(&task.protocol) == Some(task.destination_port)
-                && FLOW_PROTOCOLS.iter().filter(|p| **p != task.protocol && protocol_has_port(p)).all(|p| port_of(p).is_none())
+                && FLOW_PROTOCOLS
+                    .iter()
+                    .filter(|p| **p != task.protocol && protocol_has_port(p))
+                    .all(|p| port_of(p).is_none())
         }
         MECHANISM_NFT_FLOW_LIMIT => {
             meta_value(exprs, "l4proto").and_then(Value::as_str) == Some(task.protocol.as_str())
@@ -2062,29 +2350,33 @@ fn nft_rule_semantics_match(task: &ReleaseTask, rule: &Value) -> bool {
         return meta_value(exprs, "iifname").and_then(Value::as_str) == Some(task.iface.as_str())
             && ip_matches(match_value(exprs, "ip", "saddr"), &task.source_ip)
             && ip_matches(match_value(exprs, "ip", "daddr"), &task.destination_ip)
-            && match_value(exprs, "tcp", "dport").and_then(value_u16) == Some(task.destination_port)
+            && match_value(exprs, "tcp", "dport").and_then(value_u16)
+                == Some(task.destination_port)
             && exprs.iter().any(|expr| {
                 expr.get("mangle").map_or(false, |m| {
-                    m.get("key").and_then(|k| k.get("ct")).and_then(|c| c.get("key")).and_then(Value::as_str) == Some("mark")
+                    m.get("key")
+                        .and_then(|k| k.get("ct"))
+                        .and_then(|c| c.get("key"))
+                        .and_then(Value::as_str)
+                        == Some("mark")
                         && m.get("value").and_then(Value::as_u64) == Some(u64::from(task.ct_mark))
                 })
             })
             && exprs.iter().any(|expr| {
-                expr.get("redirect").and_then(|r| r.get("port")).and_then(value_u16) == Some(task.redirect_port)
+                expr.get("redirect")
+                    .and_then(|r| r.get("port"))
+                    .and_then(value_u16)
+                    == Some(task.redirect_port)
             });
     }
-    if match_value(exprs, "ip", "saddr").and_then(Value::as_str)
-        != Some(task.source_ip.as_str())
-    {
+    if match_value(exprs, "ip", "saddr").and_then(Value::as_str) != Some(task.source_ip.as_str()) {
         return false;
     }
     if task.action == "isolate" {
         return exprs.iter().any(|expr| expr.get("drop").is_some());
     }
     if task.action == "redirect" {
-        if match_value(exprs, "tcp", "dport").and_then(value_u16)
-            != Some(task.destination_port)
-        {
+        if match_value(exprs, "tcp", "dport").and_then(value_u16) != Some(task.destination_port) {
             return false;
         }
         return exprs.iter().any(|expr| {
@@ -2121,18 +2413,21 @@ fn flow_limit_semantics_match(task: &ReleaseTask, exprs: &[Value]) -> bool {
         return false;
     }
     if protocol_has_port(&task.protocol) {
-        if match_value(exprs, &task.protocol, "dport").and_then(value_u16) != Some(task.destination_port) {
+        if match_value(exprs, &task.protocol, "dport").and_then(value_u16)
+            != Some(task.destination_port)
+        {
             return false;
         }
     } else if meta_value(exprs, "l4proto").and_then(Value::as_str) != Some(task.protocol.as_str())
         || exprs.iter().any(|expr| {
-        expr.get("match")
-            .and_then(|m| m.get("left"))
-            .and_then(|l| l.get("payload"))
-            .and_then(|p| p.get("field"))
-            .and_then(Value::as_str)
-            == Some("dport")
-    }) {
+            expr.get("match")
+                .and_then(|m| m.get("left"))
+                .and_then(|l| l.get("payload"))
+                .and_then(|p| p.get("field"))
+                .and_then(Value::as_str)
+                == Some("dport")
+        })
+    {
         return false;
     }
     let limit_ok = exprs.iter().any(|expr| {
@@ -2143,7 +2438,8 @@ fn flow_limit_semantics_match(task: &ReleaseTask, exprs: &[Value]) -> bool {
             && limit.get("per").and_then(Value::as_str) == Some("second")
             && limit.get("rate").and_then(Value::as_u64) == Some(u64::from(task.limit_rate_kbytes))
             && limit.get("rate_unit").and_then(Value::as_str) == Some("kbytes")
-            && limit.get("burst").and_then(Value::as_u64) == Some(u64::from(task.limit_burst_kbytes))
+            && limit.get("burst").and_then(Value::as_u64)
+                == Some(u64::from(task.limit_burst_kbytes))
             && limit.get("burst_unit").and_then(Value::as_str) == Some("kbytes")
     });
     limit_ok && exprs.iter().any(|expr| expr.get("drop").is_some())
@@ -2156,15 +2452,22 @@ fn meta_value<'a>(exprs: &'a [Value], key: &str) -> Option<&'a Value> {
         if matched.get("op").and_then(Value::as_str) != Some("==") {
             return None;
         }
-        (matched.get("left")?.get("meta")?.get("key")?.as_str()? == key).then(|| matched.get("right")).flatten()
+        (matched.get("left")?.get("meta")?.get("key")?.as_str()? == key)
+            .then(|| matched.get("right"))
+            .flatten()
     })
 }
 
 fn ip_matches(value: Option<&Value>, expected: &str) -> bool {
-    let (Some(observed), Ok(expected)) = (value.and_then(Value::as_str), expected.parse::<IpAddr>()) else {
+    let (Some(observed), Ok(expected)) =
+        (value.and_then(Value::as_str), expected.parse::<IpAddr>())
+    else {
         return false;
     };
-    observed.parse::<IpAddr>().map(|o| o == expected).unwrap_or(false)
+    observed
+        .parse::<IpAddr>()
+        .map(|o| o == expected)
+        .unwrap_or(false)
 }
 
 fn match_value<'a>(exprs: &'a [Value], protocol: &str, field: &str) -> Option<&'a Value> {
@@ -2366,7 +2669,11 @@ fn outcome_for(
 fn schedule_retry(task: &mut ReleaseTask, now: &LeaseNow) {
     let delay = retry_delay_seconds(task.attempts);
     task.next_attempt_epoch = now.wall_epoch + delay;
-    let monotonic = match (task.due_boottime_ns, now.boottime_ns, now.boot_id.as_deref()) {
+    let monotonic = match (
+        task.due_boottime_ns,
+        now.boottime_ns,
+        now.boot_id.as_deref(),
+    ) {
         (Some(_), Some(boottime), Some(boot_id)) if valid_boot_id(boot_id) => boottime
             .checked_add(delay as u64 * 1_000_000_000)
             .filter(|at| *at <= i64::MAX as u64)
@@ -2436,18 +2743,17 @@ fn load_ledger(path: &str) -> Result<ReleaseLedger, String> {
     if !source.exists() {
         return Ok(ReleaseLedger::default());
     }
-    let metadata = fs::symlink_metadata(source)
-        .map_err(|e| format!("release ledger metadata failed: {e}"))?;
+    let metadata =
+        fs::symlink_metadata(source).map_err(|e| format!("release ledger metadata failed: {e}"))?;
     if metadata.file_type().is_symlink() || !metadata.is_file() {
         return Err("release ledger must be a regular non-symlink file".to_string());
     }
     if metadata.len() > MAX_LEDGER_BYTES {
         return Err("release ledger exceeds safety size bound".to_string());
     }
-    let raw = fs::read_to_string(source)
-        .map_err(|e| format!("release ledger read failed: {e}"))?;
-    let mut ledger: ReleaseLedger = serde_json::from_str(&raw)
-        .map_err(|e| format!("release ledger parse failed: {e}"))?;
+    let raw = fs::read_to_string(source).map_err(|e| format!("release ledger read failed: {e}"))?;
+    let mut ledger: ReleaseLedger =
+        serde_json::from_str(&raw).map_err(|e| format!("release ledger parse failed: {e}"))?;
     if ledger.schema_version == LEDGER_SCHEMA_V1 {
         // A v1 ledger has no checkpoint and its tasks have no event key; a
         // v1 task id (built from the old mechanism and action) does not
@@ -2482,7 +2788,8 @@ fn load_ledger(path: &str) -> Result<ReleaseLedger, String> {
                 .flat_map(|t| [t.created_epoch, t.updated_epoch])
                 .fold(written, f64::max);
             let boundary = latest + V1_MIGRATION_FUTURE_SEC;
-            ledger.checkpoint.replay_watermark_epoch = ledger.checkpoint.replay_watermark_epoch.max(boundary);
+            ledger.checkpoint.replay_watermark_epoch =
+                ledger.checkpoint.replay_watermark_epoch.max(boundary);
             ledger.checkpoint.generation = ledger.checkpoint.generation.max(1);
         }
         ledger.schema_version = LEDGER_SCHEMA_VERSION.to_string();
@@ -2516,8 +2823,8 @@ fn save_ledger(path: &str, ledger: &mut ReleaseLedger) -> Result<(), String> {
             return Err("release ledger destination is not a regular file".to_string());
         }
     }
-    let encoded = serde_json::to_vec(ledger)
-        .map_err(|e| format!("release ledger serialize failed: {e}"))?;
+    let encoded =
+        serde_json::to_vec(ledger).map_err(|e| format!("release ledger serialize failed: {e}"))?;
     if encoded.len() as u64 > MAX_LEDGER_BYTES {
         return Err("release ledger encoded size exceeds safety bound".to_string());
     }
@@ -2640,11 +2947,7 @@ fn temp_path(destination: &Path) -> PathBuf {
         .file_name()
         .and_then(|value| value.to_str())
         .unwrap_or("release-ledger");
-    destination.with_file_name(format!(
-        ".{name}.tmp.{}.{}",
-        std::process::id(),
-        stamp
-    ))
+    destination.with_file_name(format!(".{name}.tmp.{}.{}", std::process::id(), stamp))
 }
 
 /// A `Command` for a binary found by `resolve_trusted_binary`, with nothing
@@ -2689,13 +2992,35 @@ fn allowed_release_command(argv: &[String]) -> bool {
     if argv.first().map(String::as_str) == Some("conntrack") {
         let ip_ok = |value: &String| value.parse::<IpAddr>().is_ok();
         let port_ok = |value: &String| value.parse::<u16>().map(|p| p > 0).unwrap_or(false);
-        let mark_ok = |value: &String| value.parse::<u32>().map(|m| m & 0xFFF0_0000 == CT_MARK_PREFIX && m != CT_MARK_PREFIX).unwrap_or(false);
+        let mark_ok = |value: &String| {
+            value
+                .parse::<u32>()
+                .map(|m| m & 0xFFF0_0000 == CT_MARK_PREFIX && m != CT_MARK_PREFIX)
+                .unwrap_or(false)
+        };
         return match argv.len() {
-            12 => argv[1] == "-D" && argv[2] == "-p" && argv[3] == "tcp" && argv[4] == "--orig-src" && ip_ok(&argv[5])
-                && argv[6] == "--orig-dst" && ip_ok(&argv[7]) && argv[8] == "--dport" && port_ok(&argv[9])
-                && argv[10] == "--mark" && mark_ok(&argv[11]),
-            8 => argv[1] == "-D" && argv[2] == "-p" && argv[3] == "tcp" && argv[4] == "--orig-src" && ip_ok(&argv[5])
-                && argv[6] == "--dport" && port_ok(&argv[7]),
+            12 => {
+                argv[1] == "-D"
+                    && argv[2] == "-p"
+                    && argv[3] == "tcp"
+                    && argv[4] == "--orig-src"
+                    && ip_ok(&argv[5])
+                    && argv[6] == "--orig-dst"
+                    && ip_ok(&argv[7])
+                    && argv[8] == "--dport"
+                    && port_ok(&argv[9])
+                    && argv[10] == "--mark"
+                    && mark_ok(&argv[11])
+            }
+            8 => {
+                argv[1] == "-D"
+                    && argv[2] == "-p"
+                    && argv[3] == "tcp"
+                    && argv[4] == "--orig-src"
+                    && ip_ok(&argv[5])
+                    && argv[6] == "--dport"
+                    && port_ok(&argv[7])
+            }
             _ => false,
         };
     }
@@ -2908,13 +3233,30 @@ mod tests {
     fn generated_owner_tokens_are_valid_nft_comment_strings() {
         for (trace, action) in [("t1", "isolate"), ("t2", "redirect"), ("t3", "throttle")] {
             let task = build_release_task(
-                trace, action, "br0", "10.0.0.8", 443, 2222, 0, 300, &LeaseNow::wall_only(100.0),
+                trace,
+                action,
+                "br0",
+                "10.0.0.8",
+                443,
+                2222,
+                0,
+                300,
+                &LeaseNow::wall_only(100.0),
             )
             .unwrap();
             assert!(valid_owner_token(&task.owner_token));
-            assert_eq!(nft_comment_arg(&task.owner_token).unwrap(), format!("\"{}\"", task.owner_token));
+            assert_eq!(
+                nft_comment_arg(&task.owner_token).unwrap(),
+                format!("\"{}\"", task.owner_token)
+            );
         }
-        for bad in ["", "azazel-edge:release-\"x", "azazel-edge:release- x", "azazel-edge:release-x;y", "release-x"] {
+        for bad in [
+            "",
+            "azazel-edge:release-\"x",
+            "azazel-edge:release- x",
+            "azazel-edge:release-x;y",
+            "release-x",
+        ] {
             assert!(nft_comment_arg(bad).is_err(), "{bad:?}");
         }
         assert!(nft_comment_arg(&format!("azazel-edge:release-{}", "a".repeat(80))).is_err());
@@ -2923,11 +3265,27 @@ mod tests {
     #[test]
     fn task_identity_is_stable_and_burst_uses_iproute2_size_semantics() {
         let one = build_release_task(
-            "trace-a", "throttle", "br0", "10.0.0.8", 22, 12222, 1000, 300, &LeaseNow::wall_only(100.0),
+            "trace-a",
+            "throttle",
+            "br0",
+            "10.0.0.8",
+            22,
+            12222,
+            1000,
+            300,
+            &LeaseNow::wall_only(100.0),
         )
         .unwrap();
         let two = build_release_task(
-            "trace-a", "throttle", "br0", "10.0.0.8", 22, 12222, 1000, 300, &LeaseNow::wall_only(100.0),
+            "trace-a",
+            "throttle",
+            "br0",
+            "10.0.0.8",
+            22,
+            12222,
+            1000,
+            300,
+            &LeaseNow::wall_only(100.0),
         )
         .unwrap();
         assert_eq!(one.task_id, two.task_id);
@@ -2940,11 +3298,27 @@ mod tests {
     fn duplicate_prepare_blocks_replayed_apply_and_does_not_extend_ttl() {
         let path = test_path("ledger.json");
         let first = build_release_task(
-            "trace-a", "isolate", "br0", "10.0.0.8", 22, 12222, 0, 300, &LeaseNow::wall_only(100.0),
+            "trace-a",
+            "isolate",
+            "br0",
+            "10.0.0.8",
+            22,
+            12222,
+            0,
+            300,
+            &LeaseNow::wall_only(100.0),
         )
         .unwrap();
         let replay = build_release_task(
-            "trace-a", "isolate", "br0", "10.0.0.8", 22, 12222, 0, 300, &LeaseNow::wall_only(200.0),
+            "trace-a",
+            "isolate",
+            "br0",
+            "10.0.0.8",
+            22,
+            12222,
+            0,
+            300,
+            &LeaseNow::wall_only(200.0),
         )
         .unwrap();
         prepare_release_task(&path, &first).unwrap();
@@ -2959,13 +3333,29 @@ mod tests {
     fn terminal_identity_is_retained_for_replay_guard() {
         let path = test_path("ledger.json");
         let task = build_release_task(
-            "trace-retained", "isolate", "br0", "10.0.0.8", 22, 12222, 0, 1, &LeaseNow::wall_only(100.0),
+            "trace-retained",
+            "isolate",
+            "br0",
+            "10.0.0.8",
+            22,
+            12222,
+            0,
+            1,
+            &LeaseNow::wall_only(100.0),
         )
         .unwrap();
         prepare_release_task(&path, &task).unwrap();
         cancel_release_task(&path, &task.task_id, "test", 100.5).unwrap();
         let replay = build_release_task(
-            "trace-retained", "isolate", "br0", "10.0.0.8", 22, 12222, 0, 1, &LeaseNow::wall_only(200.0),
+            "trace-retained",
+            "isolate",
+            "br0",
+            "10.0.0.8",
+            22,
+            12222,
+            0,
+            1,
+            &LeaseNow::wall_only(200.0),
         )
         .unwrap();
         assert!(prepare_release_task(&path, &replay).is_err());
@@ -2978,7 +3368,15 @@ mod tests {
     fn terminal_task_cannot_be_reactivated() {
         let path = test_path("ledger.json");
         let task = build_release_task(
-            "trace-a", "throttle", "br0", "10.0.0.8", 22, 12222, 1000, 1, &LeaseNow::wall_only(100.0),
+            "trace-a",
+            "throttle",
+            "br0",
+            "10.0.0.8",
+            22,
+            12222,
+            1000,
+            1,
+            &LeaseNow::wall_only(100.0),
         )
         .unwrap();
         prepare_release_task(&path, &task).unwrap();
@@ -2990,11 +3388,27 @@ mod tests {
     fn throttle_activation_supersedes_only_older_throttle_owner() {
         let path = test_path("ledger.json");
         let first = build_release_task(
-            "trace-a", "throttle", "br0", "10.0.0.8", 22, 12222, 1000, 300, &LeaseNow::wall_only(100.0),
+            "trace-a",
+            "throttle",
+            "br0",
+            "10.0.0.8",
+            22,
+            12222,
+            1000,
+            300,
+            &LeaseNow::wall_only(100.0),
         )
         .unwrap();
         let second = build_release_task(
-            "trace-b", "throttle", "br0", "10.0.0.9", 22, 12222, 1000, 300, &LeaseNow::wall_only(110.0),
+            "trace-b",
+            "throttle",
+            "br0",
+            "10.0.0.9",
+            22,
+            12222,
+            1000,
+            300,
+            &LeaseNow::wall_only(110.0),
         )
         .unwrap();
         prepare_release_task(&path, &first).unwrap();
@@ -3026,11 +3440,27 @@ mod tests {
     fn ambiguous_same_handle_newer_prepared_task_defers_old_throttle_release() {
         let path = test_path("ledger.json");
         let old = build_release_task(
-            "trace-old", "throttle", "br0", "10.0.0.8", 22, 12222, 1000, 10, &LeaseNow::wall_only(100.0),
+            "trace-old",
+            "throttle",
+            "br0",
+            "10.0.0.8",
+            22,
+            12222,
+            1000,
+            10,
+            &LeaseNow::wall_only(100.0),
         )
         .unwrap();
         let mut newer = build_release_task(
-            "trace-new", "throttle", "br0", "10.0.0.9", 22, 12222, 1000, 100, &LeaseNow::wall_only(105.0),
+            "trace-new",
+            "throttle",
+            "br0",
+            "10.0.0.9",
+            22,
+            12222,
+            1000,
+            100,
+            &LeaseNow::wall_only(105.0),
         )
         .unwrap();
         newer.tc_handle = old.tc_handle.clone();
@@ -3038,7 +3468,8 @@ mod tests {
         activate_release_task(&path, &old.task_id, 101.0).unwrap();
         prepare_release_task(&path, &newer).unwrap();
         let runner = FakeRunner::new(Vec::new());
-        let outcomes = process_due_releases_with_runner(&path, &LeaseNow::wall_only(111.0), &runner).unwrap();
+        let outcomes =
+            process_due_releases_with_runner(&path, &LeaseNow::wall_only(111.0), &runner).unwrap();
         assert_eq!(outcomes.len(), 1);
         assert_eq!(outcomes[0].status, "retry_pending");
         assert_eq!(outcomes[0].result, "ambiguous_newer_throttle_owner");
@@ -3049,11 +3480,27 @@ mod tests {
     fn nft_tasks_with_same_scope_remain_independently_releasable() {
         let path = test_path("ledger.json");
         let first = build_release_task(
-            "trace-a", "isolate", "br0", "10.0.0.8", 22, 12222, 0, 300, &LeaseNow::wall_only(100.0),
+            "trace-a",
+            "isolate",
+            "br0",
+            "10.0.0.8",
+            22,
+            12222,
+            0,
+            300,
+            &LeaseNow::wall_only(100.0),
         )
         .unwrap();
         let second = build_release_task(
-            "trace-b", "isolate", "br0", "10.0.0.8", 22, 12222, 0, 300, &LeaseNow::wall_only(110.0),
+            "trace-b",
+            "isolate",
+            "br0",
+            "10.0.0.8",
+            22,
+            12222,
+            0,
+            300,
+            &LeaseNow::wall_only(110.0),
         )
         .unwrap();
         prepare_release_task(&path, &first).unwrap();
@@ -3075,12 +3522,21 @@ mod tests {
     fn prepared_task_survives_restart_and_absent_owned_state_closes_release() {
         let path = test_path("ledger.json");
         let task = build_release_task(
-            "trace-a", "isolate", "br0", "10.0.0.8", 22, 12222, 0, 1, &LeaseNow::wall_only(100.0),
+            "trace-a",
+            "isolate",
+            "br0",
+            "10.0.0.8",
+            22,
+            12222,
+            0,
+            1,
+            &LeaseNow::wall_only(100.0),
         )
         .unwrap();
         prepare_release_task(&path, &task).unwrap();
         let runner = FakeRunner::new(vec![ok_json(json!({"nftables": []}))]);
-        let outcomes = process_due_releases_with_runner(&path, &LeaseNow::wall_only(102.0), &runner).unwrap();
+        let outcomes =
+            process_due_releases_with_runner(&path, &LeaseNow::wall_only(102.0), &runner).unwrap();
         assert_eq!(outcomes.len(), 1);
         assert_eq!(outcomes[0].status, "released");
         assert_eq!(outcomes[0].result, "owned_state_already_absent");
@@ -3091,12 +3547,21 @@ mod tests {
     fn no_due_task_performs_no_runner_call_and_no_lifecycle_change() {
         let path = test_path("ledger.json");
         let task = build_release_task(
-            "trace-a", "isolate", "br0", "10.0.0.8", 22, 12222, 0, 300, &LeaseNow::wall_only(100.0),
+            "trace-a",
+            "isolate",
+            "br0",
+            "10.0.0.8",
+            22,
+            12222,
+            0,
+            300,
+            &LeaseNow::wall_only(100.0),
         )
         .unwrap();
         prepare_release_task(&path, &task).unwrap();
         let runner = FakeRunner::new(Vec::new());
-        let outcomes = process_due_releases_with_runner(&path, &LeaseNow::wall_only(101.0), &runner).unwrap();
+        let outcomes =
+            process_due_releases_with_runner(&path, &LeaseNow::wall_only(101.0), &runner).unwrap();
         assert!(outcomes.is_empty());
         assert!(runner.calls.lock().unwrap().is_empty());
         assert_eq!(load_ledger(&path).unwrap().tasks[0].status, "prepared");
@@ -3106,7 +3571,15 @@ mod tests {
     fn nft_release_deletes_only_owned_handle_and_verifies_absence_with_noise_expr() {
         let path = test_path("ledger.json");
         let task = build_release_task(
-            "trace-a", "isolate", "br0", "10.0.0.8", 22, 12222, 0, 1, &LeaseNow::wall_only(100.0),
+            "trace-a",
+            "isolate",
+            "br0",
+            "10.0.0.8",
+            22,
+            12222,
+            0,
+            1,
+            &LeaseNow::wall_only(100.0),
         )
         .unwrap();
         prepare_release_task(&path, &task).unwrap();
@@ -3130,12 +3603,20 @@ mod tests {
             }),
             ok_json(json!({"nftables": []})),
         ]);
-        let outcomes = process_due_releases_with_runner(&path, &LeaseNow::wall_only(102.0), &runner).unwrap();
+        let outcomes =
+            process_due_releases_with_runner(&path, &LeaseNow::wall_only(102.0), &runner).unwrap();
         assert_eq!(outcomes[0].status, "released");
         let calls = runner.calls.lock().unwrap();
         assert!(calls.iter().any(|call| {
             call == &strings(&[
-                "nft", "delete", "rule", "inet", "azazel_edge", "input", "handle", "42",
+                "nft",
+                "delete",
+                "rule",
+                "inet",
+                "azazel_edge",
+                "input",
+                "handle",
+                "42",
             ])
         }));
     }
@@ -3144,7 +3625,15 @@ mod tests {
     fn ownership_tag_semantic_mismatch_never_deletes_rule() {
         let path = test_path("ledger.json");
         let task = build_release_task(
-            "trace-a", "isolate", "br0", "10.0.0.8", 22, 12222, 0, 1, &LeaseNow::wall_only(100.0),
+            "trace-a",
+            "isolate",
+            "br0",
+            "10.0.0.8",
+            22,
+            12222,
+            0,
+            1,
+            &LeaseNow::wall_only(100.0),
         )
         .unwrap();
         prepare_release_task(&path, &task).unwrap();
@@ -3159,7 +3648,8 @@ mod tests {
             ]
         }}]});
         let runner = FakeRunner::new(vec![ok_json(poisoned)]);
-        let outcomes = process_due_releases_with_runner(&path, &LeaseNow::wall_only(102.0), &runner).unwrap();
+        let outcomes =
+            process_due_releases_with_runner(&path, &LeaseNow::wall_only(102.0), &runner).unwrap();
         assert_eq!(outcomes[0].status, "retry_pending");
         assert_eq!(runner.calls.lock().unwrap().len(), 1);
     }
@@ -3168,7 +3658,15 @@ mod tests {
     fn tc_release_never_deletes_different_owner_handle() {
         let path = test_path("ledger.json");
         let task = build_release_task(
-            "trace-a", "throttle", "br0", "10.0.0.8", 22, 12222, 1000, 1, &LeaseNow::wall_only(100.0),
+            "trace-a",
+            "throttle",
+            "br0",
+            "10.0.0.8",
+            22,
+            12222,
+            1000,
+            1,
+            &LeaseNow::wall_only(100.0),
         )
         .unwrap();
         prepare_release_task(&path, &task).unwrap();
@@ -3177,7 +3675,8 @@ mod tests {
             "kind": "tbf", "root": true, "handle": "ffff:", "rate": 32000,
             "burst": 4096, "lat": 1_000_000
         }]))]);
-        let outcomes = process_due_releases_with_runner(&path, &LeaseNow::wall_only(102.0), &runner).unwrap();
+        let outcomes =
+            process_due_releases_with_runner(&path, &LeaseNow::wall_only(102.0), &runner).unwrap();
         assert_eq!(outcomes[0].status, "released");
         assert_eq!(outcomes[0].result, "owned_state_already_absent");
         assert_eq!(runner.calls.lock().unwrap().len(), 1);
@@ -3365,10 +3864,16 @@ mod tests {
             let path = test_path("ledger.json");
             let _ = due_throttle(&path);
             let runner = FakeRunner::new(vec![ok_json(readback)]);
-            let outcomes = process_due_releases_with_runner(&path, &LeaseNow::wall_only(102.0), &runner).unwrap();
+            let outcomes =
+                process_due_releases_with_runner(&path, &LeaseNow::wall_only(102.0), &runner)
+                    .unwrap();
             assert_eq!(outcomes[0].status, "retry_pending");
             assert_eq!(outcomes[0].postcondition["verified"], json!(false));
-            assert_eq!(runner.calls.lock().unwrap().len(), 1, "a refused topology must never issue delete");
+            assert_eq!(
+                runner.calls.lock().unwrap().len(),
+                1,
+                "a refused topology must never issue delete"
+            );
         }
     }
 
@@ -3382,11 +3887,24 @@ mod tests {
             ok_raw(""),
             ok_json(json!([{"kind":"noqueue", "handle":"0:", "root":true}, clsact])),
         ]);
-        let outcomes = process_due_releases_with_runner(&path, &LeaseNow::wall_only(102.0), &runner).unwrap();
+        let outcomes =
+            process_due_releases_with_runner(&path, &LeaseNow::wall_only(102.0), &runner).unwrap();
         assert_eq!(outcomes[0].result, "rollback_applied_and_absence_verified");
         let calls = runner.calls.lock().unwrap();
         assert_eq!(calls.len(), 3);
-        assert_eq!(calls[1], strings(&["tc", "qdisc", "del", "dev", &task.iface, "root", "handle", &task.tc_handle]));
+        assert_eq!(
+            calls[1],
+            strings(&[
+                "tc",
+                "qdisc",
+                "del",
+                "dev",
+                &task.iface,
+                "root",
+                "handle",
+                &task.tc_handle
+            ])
+        );
     }
 
     #[test]
@@ -3466,7 +3984,14 @@ mod tests {
             "nft", "flush", "ruleset",
         ])));
         assert!(!allowed_release_command(&strings(&[
-            "nft", "delete", "rule", "inet", "azazel_edge", "input", "handle", "0",
+            "nft",
+            "delete",
+            "rule",
+            "inet",
+            "azazel_edge",
+            "input",
+            "handle",
+            "0",
         ])));
         assert!(!allowed_release_command(&strings(&[
             "tc", "qdisc", "del", "dev", "br0;id", "root", "handle", "1:",
@@ -3476,7 +4001,15 @@ mod tests {
     #[test]
     fn malformed_nonfinite_or_unknown_status_ledger_is_rejected() {
         let task = build_release_task(
-            "trace-a", "isolate", "br0", "10.0.0.8", 22, 12222, 0, 1, &LeaseNow::wall_only(100.0),
+            "trace-a",
+            "isolate",
+            "br0",
+            "10.0.0.8",
+            22,
+            12222,
+            0,
+            1,
+            &LeaseNow::wall_only(100.0),
         )
         .unwrap();
         let mut bad = task.clone();
@@ -3503,7 +4036,8 @@ mod tests {
                 let text = fs::read_to_string(&self.audit_path).unwrap_or_default();
                 let present = text.lines().any(|line| {
                     let row: Value = serde_json::from_str(line).unwrap_or(Value::Null);
-                    row["kind"] == json!(ROLLBACK_STARTED_KIND) && row["release_task_id"] == json!(self.task_id)
+                    row["kind"] == json!(ROLLBACK_STARTED_KIND)
+                        && row["release_task_id"] == json!(self.task_id)
                 });
                 *seen = Some((present, audit_chain::SYNC_CALLS.with(|c| c.get())));
             }
@@ -3525,7 +4059,15 @@ mod tests {
     fn rollback_start_record_is_durable_before_the_first_rollback_command() {
         let path = test_path("ledger.json");
         let task = build_release_task(
-            "trace-a", "isolate", "br0", "10.0.0.8", 22, 12222, 0, 1, &LeaseNow::wall_only(100.0),
+            "trace-a",
+            "isolate",
+            "br0",
+            "10.0.0.8",
+            22,
+            12222,
+            0,
+            1,
+            &LeaseNow::wall_only(100.0),
         )
         .unwrap();
         prepare_release_task(&path, &task).unwrap();
@@ -3536,12 +4078,19 @@ mod tests {
             calls: Mutex::new(0),
         };
         audit_chain::SYNC_CALLS.with(|c| c.set(0));
-        let outcomes = process_due_releases_with_runner(&path, &LeaseNow::wall_only(102.0), &runner).unwrap();
+        let outcomes =
+            process_due_releases_with_runner(&path, &LeaseNow::wall_only(102.0), &runner).unwrap();
         assert_eq!(outcomes.len(), 1);
         assert!(*runner.calls.lock().unwrap() >= 1);
         let (present, syncs) = runner.seen_at_first_call.lock().unwrap().unwrap();
-        assert!(present, "no rollback_started record when the first rollback command ran");
-        assert!(syncs >= 1, "the rollback_started record was not fsynced before the first rollback command");
+        assert!(
+            present,
+            "no rollback_started record when the first rollback command ran"
+        );
+        assert!(
+            syncs >= 1,
+            "the rollback_started record was not fsynced before the first rollback command"
+        );
     }
 
     #[test]
@@ -3551,13 +4100,22 @@ mod tests {
             .to_string_lossy()
             .ends_with("/release-ledger.rollback-audit.jsonl"));
         let task = build_release_task(
-            "trace-a", "isolate", "br0", "10.0.0.8", 22, 12222, 0, 1, &LeaseNow::wall_only(100.0),
+            "trace-a",
+            "isolate",
+            "br0",
+            "10.0.0.8",
+            22,
+            12222,
+            0,
+            1,
+            &LeaseNow::wall_only(100.0),
         )
         .unwrap();
         prepare_release_task(&path, &task).unwrap();
         let before = audit_chain::monotonic_ns().unwrap();
         let runner = FakeRunner::new(vec![ok_json(json!({"nftables": []}))]);
-        let outcomes = process_due_releases_with_runner(&path, &LeaseNow::wall_only(102.0), &runner).unwrap();
+        let outcomes =
+            process_due_releases_with_runner(&path, &LeaseNow::wall_only(102.0), &runner).unwrap();
         assert_eq!(outcomes[0].rollback_start_audit, "recorded");
         let after = audit_chain::monotonic_ns().unwrap();
         let rows = rollback_rows(&path);
@@ -3576,10 +4134,16 @@ mod tests {
         assert!(before <= mono && mono <= after);
         assert!(row["started_wall_epoch_ns"].as_i64().unwrap() > 0);
         let mut unhashed = row.clone();
-        let hash = unhashed.as_object_mut().unwrap().remove("chain_hash").unwrap();
+        let hash = unhashed
+            .as_object_mut()
+            .unwrap()
+            .remove("chain_hash")
+            .unwrap();
         assert_eq!(
             hash,
-            json!(audit_chain::sha256_hex(audit_chain::canonical_json(&unhashed).unwrap().as_bytes()))
+            json!(audit_chain::sha256_hex(
+                audit_chain::canonical_json(&unhashed).unwrap().as_bytes()
+            ))
         );
     }
 
@@ -3587,12 +4151,21 @@ mod tests {
     fn each_retry_records_its_own_start_on_the_same_chain() {
         let path = test_path("ledger.json");
         let task = build_release_task(
-            "trace-a", "isolate", "br0", "10.0.0.8", 22, 12222, 0, 1, &LeaseNow::wall_only(100.0),
+            "trace-a",
+            "isolate",
+            "br0",
+            "10.0.0.8",
+            22,
+            12222,
+            0,
+            1,
+            &LeaseNow::wall_only(100.0),
         )
         .unwrap();
         prepare_release_task(&path, &task).unwrap();
         let runner = FakeRunner::new(vec![Err("nft unavailable".to_string())]);
-        let first = process_due_releases_with_runner(&path, &LeaseNow::wall_only(102.0), &runner).unwrap();
+        let first =
+            process_due_releases_with_runner(&path, &LeaseNow::wall_only(102.0), &runner).unwrap();
         assert_eq!(first[0].status, "retry_pending");
         let runner = FakeRunner::new(vec![ok_json(json!({"nftables": []}))]);
         process_due_releases_with_runner(&path, &LeaseNow::wall_only(200.0), &runner).unwrap();
@@ -3607,11 +4180,27 @@ mod tests {
     fn a_superseded_throttle_writes_no_rollback_start_record() {
         let path = test_path("ledger.json");
         let mut old = build_release_task(
-            "trace-old", "throttle", "br0", "10.0.0.8", 22, 12222, 1000, 10, &LeaseNow::wall_only(100.0),
+            "trace-old",
+            "throttle",
+            "br0",
+            "10.0.0.8",
+            22,
+            12222,
+            1000,
+            10,
+            &LeaseNow::wall_only(100.0),
         )
         .unwrap();
         let mut newer = build_release_task(
-            "trace-new", "throttle", "br0", "10.0.0.9", 22, 12222, 1000, 100, &LeaseNow::wall_only(105.0),
+            "trace-new",
+            "throttle",
+            "br0",
+            "10.0.0.9",
+            22,
+            12222,
+            1000,
+            100,
+            &LeaseNow::wall_only(105.0),
         )
         .unwrap();
         // Both active, as a ledger written before activation superseded the
@@ -3622,23 +4211,43 @@ mod tests {
         ledger.tasks = vec![old.clone(), newer];
         save_ledger(&path, &mut ledger).unwrap();
         let runner = FakeRunner::new(Vec::new());
-        let outcomes = process_due_releases_with_runner(&path, &LeaseNow::wall_only(111.0), &runner).unwrap();
+        let outcomes =
+            process_due_releases_with_runner(&path, &LeaseNow::wall_only(111.0), &runner).unwrap();
         assert_eq!(outcomes.len(), 1);
         assert_eq!(outcomes[0].status, "superseded");
         assert_eq!(outcomes[0].rollback_start_audit, "not_applicable");
         assert!(runner.calls.lock().unwrap().is_empty());
-        assert!(rollback_rows(&path).is_empty(), "a superseded lease issued no rollback and must not claim one");
+        assert!(
+            rollback_rows(&path).is_empty(),
+            "a superseded lease issued no rollback and must not claim one"
+        );
     }
 
     #[test]
     fn an_ambiguous_deferred_throttle_writes_no_rollback_start_record() {
         let path = test_path("ledger.json");
         let old = build_release_task(
-            "trace-old", "throttle", "br0", "10.0.0.8", 22, 12222, 1000, 10, &LeaseNow::wall_only(100.0),
+            "trace-old",
+            "throttle",
+            "br0",
+            "10.0.0.8",
+            22,
+            12222,
+            1000,
+            10,
+            &LeaseNow::wall_only(100.0),
         )
         .unwrap();
         let mut newer = build_release_task(
-            "trace-new", "throttle", "br0", "10.0.0.9", 22, 12222, 1000, 100, &LeaseNow::wall_only(105.0),
+            "trace-new",
+            "throttle",
+            "br0",
+            "10.0.0.9",
+            22,
+            12222,
+            1000,
+            100,
+            &LeaseNow::wall_only(105.0),
         )
         .unwrap();
         newer.tc_handle = old.tc_handle.clone();
@@ -3646,17 +4255,29 @@ mod tests {
         activate_release_task(&path, &old.task_id, 101.0).unwrap();
         prepare_release_task(&path, &newer).unwrap();
         let runner = FakeRunner::new(Vec::new());
-        let outcomes = process_due_releases_with_runner(&path, &LeaseNow::wall_only(111.0), &runner).unwrap();
+        let outcomes =
+            process_due_releases_with_runner(&path, &LeaseNow::wall_only(111.0), &runner).unwrap();
         assert_eq!(outcomes[0].result, "ambiguous_newer_throttle_owner");
         assert_eq!(outcomes[0].rollback_start_audit, "not_applicable");
-        assert!(rollback_rows(&path).is_empty(), "a deferred lease issued no rollback and must not claim one");
+        assert!(
+            rollback_rows(&path).is_empty(),
+            "a deferred lease issued no rollback and must not claim one"
+        );
     }
 
     #[test]
     fn nothing_due_writes_no_rollback_start_record() {
         let path = test_path("ledger.json");
         let task = build_release_task(
-            "trace-a", "isolate", "br0", "10.0.0.8", 22, 12222, 0, 300, &LeaseNow::wall_only(100.0),
+            "trace-a",
+            "isolate",
+            "br0",
+            "10.0.0.8",
+            22,
+            12222,
+            0,
+            300,
+            &LeaseNow::wall_only(100.0),
         )
         .unwrap();
         prepare_release_task(&path, &task).unwrap();
@@ -3669,18 +4290,31 @@ mod tests {
     fn an_unwritable_rollback_audit_chain_never_holds_the_rollback_back() {
         let path = test_path("ledger.json");
         let task = build_release_task(
-            "trace-a", "isolate", "br0", "10.0.0.8", 22, 12222, 0, 1, &LeaseNow::wall_only(100.0),
+            "trace-a",
+            "isolate",
+            "br0",
+            "10.0.0.8",
+            22,
+            12222,
+            0,
+            1,
+            &LeaseNow::wall_only(100.0),
         )
         .unwrap();
         prepare_release_task(&path, &task).unwrap();
         // A directory where the chain file should be: the append fails.
         fs::create_dir_all(rollback_audit_path(&path)).unwrap();
         let runner = FakeRunner::new(vec![ok_json(json!({"nftables": []}))]);
-        let outcomes = process_due_releases_with_runner(&path, &LeaseNow::wall_only(102.0), &runner).unwrap();
+        let outcomes =
+            process_due_releases_with_runner(&path, &LeaseNow::wall_only(102.0), &runner).unwrap();
         assert_eq!(runner.calls.lock().unwrap().len(), 1);
         assert_eq!(outcomes[0].status, "released");
         // The failure is visible in the outcome, not only on stderr.
-        assert!(outcomes[0].rollback_start_audit.starts_with("failed:"), "{}", outcomes[0].rollback_start_audit);
+        assert!(
+            outcomes[0].rollback_start_audit.starts_with("failed:"),
+            "{}",
+            outcomes[0].rollback_start_audit
+        );
     }
 
     // ------------------------------------------------ monotonic lease deadline
@@ -3701,7 +4335,15 @@ mod tests {
     /// with a 300 s TTL: due at wall 400 s or boottime 1300 s.
     fn monotonic_lease(path: &str) -> ReleaseTask {
         let task = build_release_task(
-            "trace-mono", "isolate", "br0", "10.0.0.8", 22, 12222, 0, 300, &clocks(100.0, 1000, BOOT_A),
+            "trace-mono",
+            "isolate",
+            "br0",
+            "10.0.0.8",
+            22,
+            12222,
+            0,
+            300,
+            &clocks(100.0, 1000, BOOT_A),
         )
         .unwrap();
         prepare_release_task(path, &task).unwrap();
@@ -3715,19 +4357,61 @@ mod tests {
     #[test]
     fn a_lease_records_both_deadlines_and_the_boot_they_belong_to() {
         let task = build_release_task(
-            "trace-mono", "isolate", "br0", "10.0.0.8", 22, 12222, 0, 300, &clocks(100.0, 1000, BOOT_A),
+            "trace-mono",
+            "isolate",
+            "br0",
+            "10.0.0.8",
+            22,
+            12222,
+            0,
+            300,
+            &clocks(100.0, 1000, BOOT_A),
         )
         .unwrap();
         assert_eq!(task.due_epoch, 400.0);
         assert_eq!(task.due_boottime_ns, Some(1300 * SEC));
         assert_eq!(task.due_boot_id, BOOT_A);
         // Without a readable boot identity no monotonic deadline is made up.
-        let no_boot = LeaseNow { boot_id: None, ..clocks(100.0, 1000, BOOT_A) };
-        let task = build_release_task("trace-mono", "isolate", "br0", "10.0.0.8", 22, 12222, 0, 300, &no_boot).unwrap();
-        assert_eq!((task.due_boottime_ns, task.due_boot_id.as_str()), (None, ""));
-        let no_clock = LeaseNow { boottime_ns: None, ..clocks(100.0, 1000, BOOT_A) };
-        let task = build_release_task("trace-mono", "isolate", "br0", "10.0.0.8", 22, 12222, 0, 300, &no_clock).unwrap();
-        assert_eq!((task.due_boottime_ns, task.due_boot_id.as_str()), (None, ""));
+        let no_boot = LeaseNow {
+            boot_id: None,
+            ..clocks(100.0, 1000, BOOT_A)
+        };
+        let task = build_release_task(
+            "trace-mono",
+            "isolate",
+            "br0",
+            "10.0.0.8",
+            22,
+            12222,
+            0,
+            300,
+            &no_boot,
+        )
+        .unwrap();
+        assert_eq!(
+            (task.due_boottime_ns, task.due_boot_id.as_str()),
+            (None, "")
+        );
+        let no_clock = LeaseNow {
+            boottime_ns: None,
+            ..clocks(100.0, 1000, BOOT_A)
+        };
+        let task = build_release_task(
+            "trace-mono",
+            "isolate",
+            "br0",
+            "10.0.0.8",
+            22,
+            12222,
+            0,
+            300,
+            &no_clock,
+        )
+        .unwrap();
+        assert_eq!(
+            (task.due_boottime_ns, task.due_boot_id.as_str()),
+            (None, "")
+        );
     }
 
     #[test]
@@ -3736,15 +4420,22 @@ mod tests {
         let task = monotonic_lease(&path);
         // Boottime 1300 s has passed; the wall clock (stepped back 60 s) says 340 s.
         assert_eq!(lease_expiry(&task, &clocks(340.0, 1299, BOOT_A)), None);
-        assert_eq!(lease_expiry(&task, &clocks(340.0, 1300, BOOT_A)), Some(ExpiryClock::Monotonic));
+        assert_eq!(
+            lease_expiry(&task, &clocks(340.0, 1300, BOOT_A)),
+            Some(ExpiryClock::Monotonic)
+        );
         let runner = released_runner();
-        let outcomes = process_due_releases_with_runner(&path, &clocks(340.0, 1300, BOOT_A), &runner).unwrap();
+        let outcomes =
+            process_due_releases_with_runner(&path, &clocks(340.0, 1300, BOOT_A), &runner).unwrap();
         assert_eq!(outcomes.len(), 1);
         assert_eq!(outcomes[0].status, "released");
         assert_eq!(outcomes[0].expiry_clock, "monotonic");
         let row = &rollback_rows(&path)[0];
         assert_eq!(row["expiry_clock"], json!("monotonic"));
-        assert_eq!(row["lease_clock"], json!("earlier_of_wall_clock_and_boottime"));
+        assert_eq!(
+            row["lease_clock"],
+            json!("earlier_of_wall_clock_and_boottime")
+        );
         assert_eq!(row["lease_due_boottime_ns"], json!(1300 * SEC));
         assert_eq!(row["lease_due_epoch_ns"], json!(400 * SEC));
         assert_eq!(row["lease_boot_id"], json!(BOOT_A));
@@ -3757,9 +4448,13 @@ mod tests {
         let task = monotonic_lease(&path);
         // The wall clock was stepped forward: wall 401 s, boottime only 1200 s.
         assert_eq!(lease_expiry(&task, &clocks(399.0, 1200, BOOT_A)), None);
-        assert_eq!(lease_expiry(&task, &clocks(401.0, 1200, BOOT_A)), Some(ExpiryClock::Wall));
+        assert_eq!(
+            lease_expiry(&task, &clocks(401.0, 1200, BOOT_A)),
+            Some(ExpiryClock::Wall)
+        );
         let runner = released_runner();
-        let outcomes = process_due_releases_with_runner(&path, &clocks(401.0, 1200, BOOT_A), &runner).unwrap();
+        let outcomes =
+            process_due_releases_with_runner(&path, &clocks(401.0, 1200, BOOT_A), &runner).unwrap();
         assert_eq!(outcomes.len(), 1);
         assert_eq!(outcomes[0].expiry_clock, "wall");
         assert_eq!(rollback_rows(&path)[0]["expiry_clock"], json!("wall"));
@@ -3770,11 +4465,20 @@ mod tests {
         let path = test_path("ledger.json");
         let task = monotonic_lease(&path);
         // Both passed by about the same amount: the same instant read twice.
-        assert_eq!(lease_expiry(&task, &clocks(400.04, 1300, BOOT_A)), Some(ExpiryClock::Monotonic));
+        assert_eq!(
+            lease_expiry(&task, &clocks(400.04, 1300, BOOT_A)),
+            Some(ExpiryClock::Monotonic)
+        );
         // The wall deadline passed 10 s before the monotonic one.
-        assert_eq!(lease_expiry(&task, &clocks(410.0, 1300, BOOT_A)), Some(ExpiryClock::Wall));
+        assert_eq!(
+            lease_expiry(&task, &clocks(410.0, 1300, BOOT_A)),
+            Some(ExpiryClock::Wall)
+        );
         // The monotonic deadline passed first.
-        assert_eq!(lease_expiry(&task, &clocks(401.0, 1310, BOOT_A)), Some(ExpiryClock::Monotonic));
+        assert_eq!(
+            lease_expiry(&task, &clocks(401.0, 1310, BOOT_A)),
+            Some(ExpiryClock::Monotonic)
+        );
     }
 
     #[test]
@@ -3785,14 +4489,17 @@ mod tests {
         // created. Wall-only, the lease would now last another hour.
         let before = clocks(40.0, 1299, BOOT_A);
         let runner = FakeRunner::new(Vec::new());
-        assert!(process_due_releases_with_runner(&path, &before, &runner).unwrap().is_empty());
+        assert!(process_due_releases_with_runner(&path, &before, &runner)
+            .unwrap()
+            .is_empty());
         assert!(runner.calls.lock().unwrap().is_empty());
         let mut wall_only = task.clone();
         wall_only.due_boottime_ns = None;
         assert_eq!(lease_expiry(&wall_only, &clocks(40.0, 1300, BOOT_A)), None);
         // On the monotonic deadline it expires all the same.
         let runner = FakeRunner::new(vec![Err("nft unavailable".to_string())]);
-        let outcomes = process_due_releases_with_runner(&path, &clocks(40.0, 1300, BOOT_A), &runner).unwrap();
+        let outcomes =
+            process_due_releases_with_runner(&path, &clocks(40.0, 1300, BOOT_A), &runner).unwrap();
         assert_eq!(outcomes.len(), 1);
         assert_eq!(outcomes[0].expiry_clock, "monotonic");
         assert_eq!(outcomes[0].status, "retry_pending");
@@ -3801,7 +4508,8 @@ mod tests {
         let ledger = load_ledger(&path).unwrap();
         assert_eq!(ledger.tasks[0].next_attempt_epoch, 42.0);
         let runner = released_runner();
-        let outcomes = process_due_releases_with_runner(&path, &clocks(42.0, 1302, BOOT_A), &runner).unwrap();
+        let outcomes =
+            process_due_releases_with_runner(&path, &clocks(42.0, 1302, BOOT_A), &runner).unwrap();
         assert_eq!(outcomes[0].status, "released");
         let ledger = load_ledger(&path).unwrap();
         assert_eq!(ledger.tasks[0].status, "released");
@@ -3813,27 +4521,51 @@ mod tests {
         let task = monotonic_lease(&path);
         // After a reboot boottime restarts near zero; the wall deadline is far off.
         let rebooted = clocks(101.0, 5, BOOT_B);
-        assert_eq!(lease_expiry(&task, &rebooted), Some(ExpiryClock::BootChanged));
+        assert_eq!(
+            lease_expiry(&task, &rebooted),
+            Some(ExpiryClock::BootChanged)
+        );
         let runner = released_runner();
         let outcomes = process_due_releases_with_runner(&path, &rebooted, &runner).unwrap();
         assert_eq!(outcomes.len(), 1);
         assert_eq!(outcomes[0].expiry_clock, "boot_changed");
-        assert_eq!(rollback_rows(&path)[0]["expiry_clock"], json!("boot_changed"));
+        assert_eq!(
+            rollback_rows(&path)[0]["expiry_clock"],
+            json!("boot_changed")
+        );
     }
 
     #[test]
     fn an_unreadable_boot_id_or_clock_expires_the_lease_at_once() {
         let path = test_path("ledger.json");
         let task = monotonic_lease(&path);
-        let no_boot = LeaseNow { boot_id: None, ..clocks(101.0, 1001, BOOT_A) };
-        assert_eq!(lease_expiry(&task, &no_boot), Some(ExpiryClock::BootUnknown));
-        let no_clock = LeaseNow { boottime_ns: None, ..clocks(101.0, 1001, BOOT_A) };
-        assert_eq!(lease_expiry(&task, &no_clock), Some(ExpiryClock::BootUnknown));
-        assert_eq!(lease_expiry(&task, &LeaseNow::wall_only(101.0)), Some(ExpiryClock::BootUnknown));
+        let no_boot = LeaseNow {
+            boot_id: None,
+            ..clocks(101.0, 1001, BOOT_A)
+        };
+        assert_eq!(
+            lease_expiry(&task, &no_boot),
+            Some(ExpiryClock::BootUnknown)
+        );
+        let no_clock = LeaseNow {
+            boottime_ns: None,
+            ..clocks(101.0, 1001, BOOT_A)
+        };
+        assert_eq!(
+            lease_expiry(&task, &no_clock),
+            Some(ExpiryClock::BootUnknown)
+        );
+        assert_eq!(
+            lease_expiry(&task, &LeaseNow::wall_only(101.0)),
+            Some(ExpiryClock::BootUnknown)
+        );
         // A deadline that names no boot cannot be checked either.
         let mut unbound = task.clone();
         unbound.due_boot_id.clear();
-        assert_eq!(lease_expiry(&unbound, &clocks(101.0, 1001, BOOT_A)), Some(ExpiryClock::BootUnknown));
+        assert_eq!(
+            lease_expiry(&unbound, &clocks(101.0, 1001, BOOT_A)),
+            Some(ExpiryClock::BootUnknown)
+        );
         let runner = released_runner();
         let outcomes = process_due_releases_with_runner(&path, &no_boot, &runner).unwrap();
         assert_eq!(outcomes.len(), 1);
@@ -3844,23 +4576,44 @@ mod tests {
     fn a_legacy_lease_keeps_wall_clock_only_expiry_and_says_so() {
         let path = test_path("ledger.json");
         let task = build_release_task(
-            "trace-legacy", "isolate", "br0", "10.0.0.8", 22, 12222, 0, 300, &LeaseNow::wall_only(100.0),
+            "trace-legacy",
+            "isolate",
+            "br0",
+            "10.0.0.8",
+            22,
+            12222,
+            0,
+            300,
+            &LeaseNow::wall_only(100.0),
         )
         .unwrap();
         // A ledger entry written before the monotonic fields existed.
         let mut raw = serde_json::to_value(&task).unwrap();
         assert!(raw.get("due_boottime_ns").is_none() && raw.get("due_boot_id").is_none());
         raw["status"] = json!("active");
-        fs::write(&path, json!({"schema_version": LEDGER_SCHEMA_VERSION, "tasks": [raw]}).to_string()).unwrap();
+        fs::write(
+            &path,
+            json!({"schema_version": LEDGER_SCHEMA_VERSION, "tasks": [raw]}).to_string(),
+        )
+        .unwrap();
         let legacy = load_ledger(&path).unwrap().tasks[0].clone();
-        assert_eq!((legacy.due_boottime_ns, legacy.due_boot_id.as_str()), (None, ""));
+        assert_eq!(
+            (legacy.due_boottime_ns, legacy.due_boot_id.as_str()),
+            (None, "")
+        );
         // No deadline is invented: neither a reboot nor any boottime expires it.
         assert_eq!(lease_expiry(&legacy, &clocks(399.0, 99_999, BOOT_B)), None);
         assert_eq!(lease_expiry(&legacy, &LeaseNow::wall_only(399.0)), None);
         let runner = FakeRunner::new(Vec::new());
-        assert!(process_due_releases_with_runner(&path, &clocks(399.0, 99_999, BOOT_B), &runner).unwrap().is_empty());
+        assert!(
+            process_due_releases_with_runner(&path, &clocks(399.0, 99_999, BOOT_B), &runner)
+                .unwrap()
+                .is_empty()
+        );
         let runner = released_runner();
-        let outcomes = process_due_releases_with_runner(&path, &clocks(400.0, 99_999, BOOT_B), &runner).unwrap();
+        let outcomes =
+            process_due_releases_with_runner(&path, &clocks(400.0, 99_999, BOOT_B), &runner)
+                .unwrap();
         assert_eq!(outcomes.len(), 1);
         assert_eq!(outcomes[0].expiry_clock, "legacy");
         let row = &rollback_rows(&path)[0];
@@ -3876,36 +4629,74 @@ mod tests {
     fn a_malformed_boot_id_or_monotonic_deadline_expires_only_that_lease_at_once() {
         let path = test_path("ledger.json");
         let good = build_release_task(
-            "trace-good", "isolate", "br0", "10.0.0.8", 22, 12222, 0, 300, &clocks(100.0, 1000, BOOT_A),
+            "trace-good",
+            "isolate",
+            "br0",
+            "10.0.0.8",
+            22,
+            12222,
+            0,
+            300,
+            &clocks(100.0, 1000, BOOT_A),
         )
         .unwrap();
         let mut bad_id = build_release_task(
-            "trace-bad-id", "isolate", "br0", "10.0.0.9", 22, 12222, 0, 300, &clocks(100.0, 1000, BOOT_A),
+            "trace-bad-id",
+            "isolate",
+            "br0",
+            "10.0.0.9",
+            22,
+            12222,
+            0,
+            300,
+            &clocks(100.0, 1000, BOOT_A),
         )
         .unwrap();
         bad_id.due_boot_id = "not a boot id".repeat(1000);
         let mut bad_deadline = build_release_task(
-            "trace-bad-due", "isolate", "br0", "10.0.0.10", 22, 12222, 0, 300, &clocks(100.0, 1000, BOOT_A),
+            "trace-bad-due",
+            "isolate",
+            "br0",
+            "10.0.0.10",
+            22,
+            12222,
+            0,
+            300,
+            &clocks(100.0, 1000, BOOT_A),
         )
         .unwrap();
         bad_deadline.due_boottime_ns = Some(u64::MAX);
         let now = clocks(101.0, 1001, BOOT_A);
         assert_eq!(lease_expiry(&good, &now), None);
         assert_eq!(lease_expiry(&bad_id, &now), Some(ExpiryClock::BootInvalid));
-        assert_eq!(lease_expiry(&bad_deadline, &now), Some(ExpiryClock::BootInvalid));
+        assert_eq!(
+            lease_expiry(&bad_deadline, &now),
+            Some(ExpiryClock::BootInvalid)
+        );
         // The ledger is still read: the malformed leases are rolled back, the
         // well-formed one is left alone.
         let mut ledger = ReleaseLedger::default();
         ledger.tasks = vec![good.clone(), bad_id.clone(), bad_deadline.clone()];
         save_ledger(&path, &mut ledger).unwrap();
-        let runner = FakeRunner::new(vec![ok_json(json!({"nftables": []})), ok_json(json!({"nftables": []}))]);
+        let runner = FakeRunner::new(vec![
+            ok_json(json!({"nftables": []})),
+            ok_json(json!({"nftables": []})),
+        ]);
         let outcomes = process_due_releases_with_runner(&path, &now, &runner).unwrap();
-        let ids: Vec<&str> = outcomes.iter().map(|o| o.release_task_id.as_str()).collect();
-        assert_eq!(ids, vec![bad_id.task_id.as_str(), bad_deadline.task_id.as_str()]);
+        let ids: Vec<&str> = outcomes
+            .iter()
+            .map(|o| o.release_task_id.as_str())
+            .collect();
+        assert_eq!(
+            ids,
+            vec![bad_id.task_id.as_str(), bad_deadline.task_id.as_str()]
+        );
         assert!(outcomes.iter().all(|o| o.expiry_clock == "boot_invalid"));
         let rows = rollback_rows(&path);
         assert_eq!(rows.len(), 2);
-        assert!(rows.iter().all(|r| r["expiry_clock"] == json!("boot_invalid")));
+        assert!(rows
+            .iter()
+            .all(|r| r["expiry_clock"] == json!("boot_invalid")));
         // The malformed id is not copied into the chain.
         assert_eq!(rows[0]["lease_boot_id"], json!("invalid"));
         assert_eq!(rows[1]["lease_boot_id"], json!(BOOT_A));
@@ -3916,7 +4707,8 @@ mod tests {
     fn failed_after_backward_step(path: &str) -> ReleaseTask {
         monotonic_lease(path);
         let runner = FakeRunner::new(vec![Err("nft unavailable".to_string())]);
-        let outcomes = process_due_releases_with_runner(path, &clocks(40.0, 1300, BOOT_A), &runner).unwrap();
+        let outcomes =
+            process_due_releases_with_runner(path, &clocks(40.0, 1300, BOOT_A), &runner).unwrap();
         assert_eq!(outcomes[0].status, "retry_pending");
         let task = load_ledger(path).unwrap().tasks[0].clone();
         // Backoff after the first attempt: 2 s, on both clocks.
@@ -3932,13 +4724,22 @@ mod tests {
         failed_after_backward_step(&path);
         // Before the backoff on either clock: no retry (no hot loop).
         let runner = FakeRunner::new(Vec::new());
-        assert!(process_due_releases_with_runner(&path, &clocks(41.0, 1301, BOOT_A), &runner).unwrap().is_empty());
+        assert!(
+            process_due_releases_with_runner(&path, &clocks(41.0, 1301, BOOT_A), &runner)
+                .unwrap()
+                .is_empty()
+        );
         // The wall clock is stepped back again, by another hour: the retry is
         // still due once the backoff has passed on CLOCK_BOOTTIME.
         let runner = FakeRunner::new(Vec::new());
-        assert!(process_due_releases_with_runner(&path, &clocks(1.0, 1301, BOOT_A), &runner).unwrap().is_empty());
+        assert!(
+            process_due_releases_with_runner(&path, &clocks(1.0, 1301, BOOT_A), &runner)
+                .unwrap()
+                .is_empty()
+        );
         let runner = released_runner();
-        let outcomes = process_due_releases_with_runner(&path, &clocks(1.0, 1302, BOOT_A), &runner).unwrap();
+        let outcomes =
+            process_due_releases_with_runner(&path, &clocks(1.0, 1302, BOOT_A), &runner).unwrap();
         assert_eq!(outcomes.len(), 1);
         assert_eq!(outcomes[0].status, "released");
         assert_eq!(rollback_rows(&path).len(), 2);
@@ -3953,7 +4754,8 @@ mod tests {
         failed_after_backward_step(&path);
         // CLOCK_BOOTTIME has not reached the retry time, the wall clock has.
         let runner = released_runner();
-        let outcomes = process_due_releases_with_runner(&path, &clocks(42.0, 1301, BOOT_A), &runner).unwrap();
+        let outcomes =
+            process_due_releases_with_runner(&path, &clocks(42.0, 1301, BOOT_A), &runner).unwrap();
         assert_eq!(outcomes.len(), 1);
     }
 
@@ -3962,7 +4764,8 @@ mod tests {
         let path = test_path("ledger.json");
         failed_after_backward_step(&path);
         let runner = FakeRunner::new(vec![Err("nft unavailable".to_string())]);
-        let outcomes = process_due_releases_with_runner(&path, &clocks(1.0, 5, BOOT_B), &runner).unwrap();
+        let outcomes =
+            process_due_releases_with_runner(&path, &clocks(1.0, 5, BOOT_B), &runner).unwrap();
         assert_eq!(outcomes.len(), 1);
         assert_eq!(outcomes[0].expiry_clock, "boot_changed");
         let task = load_ledger(&path).unwrap().tasks[0].clone();
@@ -3970,42 +4773,84 @@ mod tests {
         assert_eq!(task.next_attempt_boottime_ns, Some((5 + 4) * SEC));
         // The next retry waits for its backoff in the new boot.
         let runner = FakeRunner::new(Vec::new());
-        assert!(process_due_releases_with_runner(&path, &clocks(1.0, 8, BOOT_B), &runner).unwrap().is_empty());
+        assert!(
+            process_due_releases_with_runner(&path, &clocks(1.0, 8, BOOT_B), &runner)
+                .unwrap()
+                .is_empty()
+        );
         let runner = released_runner();
-        assert_eq!(process_due_releases_with_runner(&path, &clocks(1.0, 9, BOOT_B), &runner).unwrap().len(), 1);
+        assert_eq!(
+            process_due_releases_with_runner(&path, &clocks(1.0, 9, BOOT_B), &runner)
+                .unwrap()
+                .len(),
+            1
+        );
     }
 
     #[test]
     fn with_no_readable_boot_a_retry_waits_for_its_wall_backoff_not_every_sweep() {
         let path = test_path("ledger.json");
         failed_after_backward_step(&path);
-        let unreadable = LeaseNow { boot_id: None, ..clocks(41.0, 1400, BOOT_A) };
+        let unreadable = LeaseNow {
+            boot_id: None,
+            ..clocks(41.0, 1400, BOOT_A)
+        };
         let runner = FakeRunner::new(Vec::new());
-        assert!(process_due_releases_with_runner(&path, &unreadable, &runner).unwrap().is_empty());
+        assert!(
+            process_due_releases_with_runner(&path, &unreadable, &runner)
+                .unwrap()
+                .is_empty()
+        );
         // A retry scheduled while the boot cannot be read has no monotonic
         // retry time, and is never due on every sweep.
         let runner = FakeRunner::new(vec![Err("nft unavailable".to_string())]);
-        let unreadable = LeaseNow { boot_id: None, ..clocks(42.0, 1400, BOOT_A) };
-        assert_eq!(process_due_releases_with_runner(&path, &unreadable, &runner).unwrap().len(), 1);
+        let unreadable = LeaseNow {
+            boot_id: None,
+            ..clocks(42.0, 1400, BOOT_A)
+        };
+        assert_eq!(
+            process_due_releases_with_runner(&path, &unreadable, &runner)
+                .unwrap()
+                .len(),
+            1
+        );
         let ledger = load_ledger(&path).unwrap();
         assert_eq!(ledger.tasks[0].next_attempt_boottime_ns, None);
         assert_eq!(ledger.tasks[0].next_attempt_epoch, 46.0);
         let runner = FakeRunner::new(Vec::new());
-        assert!(process_due_releases_with_runner(&path, &clocks(43.0, 1500, BOOT_A), &runner).unwrap().is_empty());
+        assert!(
+            process_due_releases_with_runner(&path, &clocks(43.0, 1500, BOOT_A), &runner)
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]
     fn a_legacy_lease_gets_no_monotonic_retry_time() {
         let path = test_path("ledger.json");
         let task = build_release_task(
-            "trace-legacy", "isolate", "br0", "10.0.0.8", 22, 12222, 0, 1, &LeaseNow::wall_only(100.0),
+            "trace-legacy",
+            "isolate",
+            "br0",
+            "10.0.0.8",
+            22,
+            12222,
+            0,
+            1,
+            &LeaseNow::wall_only(100.0),
         )
         .unwrap();
         prepare_release_task(&path, &task).unwrap();
         let runner = FakeRunner::new(vec![Err("nft unavailable".to_string())]);
         process_due_releases_with_runner(&path, &clocks(102.0, 1000, BOOT_A), &runner).unwrap();
         let task = load_ledger(&path).unwrap().tasks[0].clone();
-        assert_eq!((task.next_attempt_boottime_ns, task.next_attempt_boot_id.as_str()), (None, ""));
+        assert_eq!(
+            (
+                task.next_attempt_boottime_ns,
+                task.next_attempt_boot_id.as_str()
+            ),
+            (None, "")
+        );
         assert_eq!(task.next_attempt_epoch, 104.0);
         let saved: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
         assert!(saved["tasks"][0].get("next_attempt_boottime_ns").is_none());
@@ -4014,7 +4859,15 @@ mod tests {
     #[test]
     fn a_retry_time_before_creation_is_impossible_only_before_any_attempt() {
         let mut task = build_release_task(
-            "trace-mono", "isolate", "br0", "10.0.0.8", 22, 12222, 0, 300, &clocks(100.0, 1000, BOOT_A),
+            "trace-mono",
+            "isolate",
+            "br0",
+            "10.0.0.8",
+            22,
+            12222,
+            0,
+            300,
+            &clocks(100.0, 1000, BOOT_A),
         )
         .unwrap();
         task.next_attempt_epoch = 42.0;
@@ -4039,7 +4892,12 @@ mod tests {
     // -- flow-scoped throttle, admission bounds, generation migration ------
 
     fn flow(src: &str) -> FlowScope {
-        FlowScope { source_ip: src.to_string(), destination_ip: "10.20.0.5".to_string(), protocol: "tcp".to_string(), destination_port: 22 }
+        FlowScope {
+            source_ip: src.to_string(),
+            destination_ip: "10.20.0.5".to_string(),
+            protocol: "tcp".to_string(),
+            destination_port: 22,
+        }
     }
 
     fn flow_rule(task: &ReleaseTask, handle: u64, rate: u64) -> Value {
@@ -4060,27 +4918,63 @@ mod tests {
     #[test]
     fn a_flow_throttle_is_released_by_its_owned_nft_rule_and_never_touches_a_qdisc() {
         let path = test_path("ledger.json");
-        let task = build_flow_throttle_task("trace-f", &flow("10.0.0.8"), 32, 32, 30, &LeaseNow::wall_only(100.0)).unwrap();
-        assert_eq!(task.resource_key, "nft:inet:azazel_edge:throttle:10.0.0.8>10.20.0.5:tcp:22");
+        let task = build_flow_throttle_task(
+            "trace-f",
+            &flow("10.0.0.8"),
+            32,
+            32,
+            30,
+            &LeaseNow::wall_only(100.0),
+        )
+        .unwrap();
+        assert_eq!(
+            task.resource_key,
+            "nft:inet:azazel_edge:throttle:10.0.0.8>10.20.0.5:tcp:22"
+        );
         assert!(task.tc_handle.is_empty() && task.iface.is_empty());
         prepare_release_task(&path, &task).unwrap();
         activate_release_task(&path, &task.task_id, 100.5).unwrap();
         let runner = FakeRunner::new(vec![
             ok_json(json!({"nftables": [flow_rule(&task, 7, 32)]})),
-            Ok(CommandResult { returncode: 0, stdout: String::new(), stderr: String::new() }),
+            Ok(CommandResult {
+                returncode: 0,
+                stdout: String::new(),
+                stderr: String::new(),
+            }),
             ok_json(json!({"nftables": []})),
         ]);
-        let outcomes = process_due_releases_with_runner(&path, &LeaseNow::wall_only(131.0), &runner).unwrap();
+        let outcomes =
+            process_due_releases_with_runner(&path, &LeaseNow::wall_only(131.0), &runner).unwrap();
         assert_eq!(outcomes[0].status, "released", "{outcomes:?}");
         let calls = runner.calls.lock().unwrap();
-        assert_eq!(calls[1], strings(&["nft", "delete", "rule", "inet", "azazel_edge", "throttle", "handle", "7"]));
+        assert_eq!(
+            calls[1],
+            strings(&[
+                "nft",
+                "delete",
+                "rule",
+                "inet",
+                "azazel_edge",
+                "throttle",
+                "handle",
+                "7"
+            ])
+        );
         assert!(calls.iter().all(|c| c[0] == "nft"), "{calls:?}");
     }
 
     #[test]
     fn a_deviating_owned_rule_is_never_read_back_as_applied_but_is_removed() {
         let path = test_path("ledger.json");
-        let task = build_flow_throttle_task("trace-g", &flow("10.0.0.8"), 32, 32, 30, &LeaseNow::wall_only(100.0)).unwrap();
+        let task = build_flow_throttle_task(
+            "trace-g",
+            &flow("10.0.0.8"),
+            32,
+            32,
+            30,
+            &LeaseNow::wall_only(100.0),
+        )
+        .unwrap();
         prepare_release_task(&path, &task).unwrap();
         activate_release_task(&path, &task.task_id, 100.5).unwrap();
         // Our owner token on our flow, but another rate: not applied as
@@ -4088,13 +4982,30 @@ mod tests {
         // no lease accounts for.
         let runner = FakeRunner::new(vec![
             ok_json(json!({"nftables": [flow_rule(&task, 7, 4096)]})),
-            Ok(CommandResult { returncode: 0, stdout: String::new(), stderr: String::new() }),
+            Ok(CommandResult {
+                returncode: 0,
+                stdout: String::new(),
+                stderr: String::new(),
+            }),
             ok_json(json!({"nftables": []})),
         ]);
-        let outcomes = process_due_releases_with_runner(&path, &LeaseNow::wall_only(131.0), &runner).unwrap();
+        let outcomes =
+            process_due_releases_with_runner(&path, &LeaseNow::wall_only(131.0), &runner).unwrap();
         assert_eq!(outcomes[0].status, "released", "{outcomes:?}");
         assert_eq!(outcomes[0].postcondition["deleted_deviating_rules"], 1);
-        assert_eq!(runner.calls.lock().unwrap()[1], strings(&["nft", "delete", "rule", "inet", "azazel_edge", "throttle", "handle", "7"]));
+        assert_eq!(
+            runner.calls.lock().unwrap()[1],
+            strings(&[
+                "nft",
+                "delete",
+                "rule",
+                "inet",
+                "azazel_edge",
+                "throttle",
+                "handle",
+                "7"
+            ])
+        );
         // Our owner token on another flow: not ours, nothing is deleted.
         let path = test_path("ledger.json");
         prepare_release_task(&path, &task).unwrap();
@@ -4102,47 +5013,118 @@ mod tests {
         let mut foreign = flow_rule(&task, 9, 32);
         foreign["rule"]["expr"][1]["match"]["right"] = json!("10.99.0.1");
         let runner = FakeRunner::new(vec![ok_json(json!({"nftables": [foreign]}))]);
-        let outcomes = process_due_releases_with_runner(&path, &LeaseNow::wall_only(131.0), &runner).unwrap();
+        let outcomes =
+            process_due_releases_with_runner(&path, &LeaseNow::wall_only(131.0), &runner).unwrap();
         assert_eq!(outcomes[0].status, "retry_pending");
         assert_eq!(runner.calls.lock().unwrap().len(), 1);
         // Readback after apply: exactly one matching rule, nothing else.
-        let one = FakeRunner::new(vec![ok_json(json!({"nftables": [flow_rule(&task, 7, 32)]}))]);
+        let one = FakeRunner::new(vec![ok_json(
+            json!({"nftables": [flow_rule(&task, 7, 32)]}),
+        )]);
         assert_eq!(owned_state_matches_plan_with_runner(&task, &one), Ok(true));
         let none = FakeRunner::new(vec![ok_json(json!({"nftables": []}))]);
-        assert_eq!(owned_state_matches_plan_with_runner(&task, &none), Ok(false));
-        let two = FakeRunner::new(vec![ok_json(json!({"nftables": [flow_rule(&task, 7, 32), flow_rule(&task, 8, 32)]}))]);
+        assert_eq!(
+            owned_state_matches_plan_with_runner(&task, &none),
+            Ok(false)
+        );
+        let two = FakeRunner::new(vec![ok_json(
+            json!({"nftables": [flow_rule(&task, 7, 32), flow_rule(&task, 8, 32)]}),
+        )]);
         assert_eq!(owned_state_matches_plan_with_runner(&task, &two), Ok(false));
-        let wrong = FakeRunner::new(vec![ok_json(json!({"nftables": [flow_rule(&task, 7, 4096)]}))]);
-        assert_eq!(owned_state_matches_plan_with_runner(&task, &wrong), Ok(false));
+        let wrong = FakeRunner::new(vec![ok_json(
+            json!({"nftables": [flow_rule(&task, 7, 4096)]}),
+        )]);
+        assert_eq!(
+            owned_state_matches_plan_with_runner(&task, &wrong),
+            Ok(false)
+        );
     }
 
     #[test]
     fn the_release_allowlist_admits_the_throttle_chain_and_nothing_wider() {
-        assert!(allowed_release_command(&strings(&["nft", "-a", "-j", "list", "chain", "inet", "azazel_edge", "throttle"])));
-        assert!(allowed_release_command(&strings(&["nft", "delete", "rule", "inet", "azazel_edge", "throttle", "handle", "9"])));
-        assert!(!allowed_release_command(&strings(&["nft", "delete", "rule", "inet", "azazel_edge", "forward", "handle", "9"])));
-        assert!(!allowed_release_command(&strings(&["nft", "flush", "chain", "inet", "azazel_edge", "throttle", "x", "y"])));
+        assert!(allowed_release_command(&strings(&[
+            "nft",
+            "-a",
+            "-j",
+            "list",
+            "chain",
+            "inet",
+            "azazel_edge",
+            "throttle"
+        ])));
+        assert!(allowed_release_command(&strings(&[
+            "nft",
+            "delete",
+            "rule",
+            "inet",
+            "azazel_edge",
+            "throttle",
+            "handle",
+            "9"
+        ])));
+        assert!(!allowed_release_command(&strings(&[
+            "nft",
+            "delete",
+            "rule",
+            "inet",
+            "azazel_edge",
+            "forward",
+            "handle",
+            "9"
+        ])));
+        assert!(!allowed_release_command(&strings(&[
+            "nft",
+            "flush",
+            "chain",
+            "inet",
+            "azazel_edge",
+            "throttle",
+            "x",
+            "y"
+        ])));
     }
 
     /// One boot whose monotonic clock runs with the wall clock (1e12 ns
     /// ahead of it), as on a node whose wall clock is not stepped.
     fn now_at(wall: f64) -> LeaseNow {
-        LeaseNow { wall_epoch: wall, boottime_ns: Some((wall * 1e9) as u64 + 1_000_000_000_000), boot_id: Some("b001-1".to_string()) }
+        LeaseNow {
+            wall_epoch: wall,
+            boottime_ns: Some((wall * 1e9) as u64 + 1_000_000_000_000),
+            boot_id: Some("b001-1".to_string()),
+        }
     }
 
     #[test]
     fn admission_extends_a_held_lease_at_most_n_times_and_never_past_the_cumulative_bound() {
         let path = test_path("ledger.json");
         let t0 = 10_000.0;
-        let first = build_flow_throttle_task("tr-0", &flow("10.0.0.8"), 32, 32, 600, &now_at(t0)).unwrap();
-        let Admission::Prepared(held) = admit_release_task(&path, &first, &[], 600, &now_at(t0)).unwrap() else { panic!() };
+        let first =
+            build_flow_throttle_task("tr-0", &flow("10.0.0.8"), 32, 32, 600, &now_at(t0)).unwrap();
+        let Admission::Prepared(held) =
+            admit_release_task(&path, &first, &[], 600, &now_at(t0)).unwrap()
+        else {
+            panic!()
+        };
         activate_release_task(&path, &held.task_id, t0).unwrap();
         let mut at = t0;
         for n in 1..=MAX_LEASE_EXTENSIONS {
             at += 590.0;
-            let next = build_flow_throttle_task(&format!("tr-{n}"), &flow("10.0.0.8"), 32, 32, 600, &now_at(at)).unwrap();
+            let next = build_flow_throttle_task(
+                &format!("tr-{n}"),
+                &flow("10.0.0.8"),
+                32,
+                32,
+                600,
+                &now_at(at),
+            )
+            .unwrap();
             match admit_release_task(&path, &next, &[], 600, &now_at(at)).unwrap() {
-                Admission::Extended { task_id, due_epoch, extensions, .. } => {
+                Admission::Extended {
+                    task_id,
+                    due_epoch,
+                    extensions,
+                    ..
+                } => {
                     assert_eq!(task_id, held.task_id);
                     assert_eq!(extensions, n);
                     assert!(due_epoch <= t0 + MAX_CUMULATIVE_LEASE_SEC as f64);
@@ -4151,48 +5133,93 @@ mod tests {
             }
         }
         at += 590.0;
-        let over = build_flow_throttle_task("tr-over", &flow("10.0.0.8"), 32, 32, 600, &now_at(at)).unwrap();
-        assert_eq!(admit_release_task(&path, &over, &[], 600, &now_at(at)), Err("lease extension limit reached".to_string()));
+        let over = build_flow_throttle_task("tr-over", &flow("10.0.0.8"), 32, 32, 600, &now_at(at))
+            .unwrap();
+        assert_eq!(
+            admit_release_task(&path, &over, &[], 600, &now_at(at)),
+            Err("lease extension limit reached".to_string())
+        );
         // A replay of a merged alert is refused by its tombstone.
-        let replay = build_flow_throttle_task("tr-1", &flow("10.0.0.8"), 32, 32, 600, &now_at(at)).unwrap();
-        assert!(admit_release_task(&path, &replay, &[], 600, &now_at(at)).unwrap_err().contains("replayed"));
+        let replay =
+            build_flow_throttle_task("tr-1", &flow("10.0.0.8"), 32, 32, 600, &now_at(at)).unwrap();
+        assert!(admit_release_task(&path, &replay, &[], 600, &now_at(at))
+            .unwrap_err()
+            .contains("replayed"));
         // The monotonic deadline moved with the wall one.
         let ledger = load_ledger(&path).unwrap();
-        let lease = ledger.tasks.iter().find(|t| t.task_id == held.task_id).unwrap();
+        let lease = ledger
+            .tasks
+            .iter()
+            .find(|t| t.task_id == held.task_id)
+            .unwrap();
         let wall_added = lease.due_epoch - held.due_epoch;
-        let mono_added = (lease.due_boottime_ns.unwrap() - held.due_boottime_ns.unwrap()) as f64 / 1e9;
-        assert!((wall_added - mono_added).abs() < 1e-3, "{wall_added} {mono_added}");
+        let mono_added =
+            (lease.due_boottime_ns.unwrap() - held.due_boottime_ns.unwrap()) as f64 / 1e9;
+        assert!(
+            (wall_added - mono_added).abs() < 1e-3,
+            "{wall_added} {mono_added}"
+        );
     }
 
     #[test]
     fn a_new_family_lease_ends_no_later_than_the_cumulative_bound_of_the_family() {
         let path = test_path("ledger.json");
         let t0 = 20_000.0;
-        let first = build_flow_throttle_task("fa-0", &flow("10.0.0.9"), 32, 32, 900, &now_at(t0)).unwrap();
-        let Admission::Prepared(held) = admit_release_task(&path, &first, &[], 900, &now_at(t0)).unwrap() else { panic!() };
+        let first =
+            build_flow_throttle_task("fa-0", &flow("10.0.0.9"), 32, 32, 900, &now_at(t0)).unwrap();
+        let Admission::Prepared(held) =
+            admit_release_task(&path, &first, &[], 900, &now_at(t0)).unwrap()
+        else {
+            panic!()
+        };
         activate_release_task(&path, &held.task_id, t0).unwrap();
         // Released, then the flow is seen again close to the family's end.
         let runner = FakeRunner::new(vec![ok_json(json!({"nftables": []}))]);
         process_due_releases_with_runner(&path, &now_at(t0 + 901.0), &runner).unwrap();
         let late = t0 + MAX_CUMULATIVE_LEASE_SEC as f64 - 100.0;
-        let again = build_flow_throttle_task("fa-1", &flow("10.0.0.9"), 32, 32, 900, &now_at(late)).unwrap();
-        let Admission::Prepared(second) = admit_release_task(&path, &again, &[], 900, &now_at(late)).unwrap() else { panic!() };
+        let again = build_flow_throttle_task("fa-1", &flow("10.0.0.9"), 32, 32, 900, &now_at(late))
+            .unwrap();
+        let Admission::Prepared(second) =
+            admit_release_task(&path, &again, &[], 900, &now_at(late)).unwrap()
+        else {
+            panic!()
+        };
         assert_eq!(second.family_started_epoch, Some(t0));
         assert_eq!(second.due_epoch, t0 + MAX_CUMULATIVE_LEASE_SEC as f64);
         // Within MIN_LEASE_TTL_SEC of the bound: refused.
         let edge = t0 + MAX_CUMULATIVE_LEASE_SEC as f64 - 10.0;
         let path2 = test_path("ledger.json");
-        let one = build_flow_throttle_task("fb-0", &flow("10.0.0.9"), 32, 32, 900, &now_at(t0)).unwrap();
-        let Admission::Prepared(h2) = admit_release_task(&path2, &one, &[], 900, &now_at(t0)).unwrap() else { panic!() };
+        let one =
+            build_flow_throttle_task("fb-0", &flow("10.0.0.9"), 32, 32, 900, &now_at(t0)).unwrap();
+        let Admission::Prepared(h2) =
+            admit_release_task(&path2, &one, &[], 900, &now_at(t0)).unwrap()
+        else {
+            panic!()
+        };
         activate_release_task(&path2, &h2.task_id, t0).unwrap();
         let runner = FakeRunner::new(vec![ok_json(json!({"nftables": []}))]);
         process_due_releases_with_runner(&path2, &now_at(t0 + 901.0), &runner).unwrap();
-        let near = build_flow_throttle_task("fb-1", &flow("10.0.0.9"), 32, 32, 900, &now_at(edge)).unwrap();
-        assert_eq!(admit_release_task(&path2, &near, &[], 900, &now_at(edge)), Err("lease cumulative limit reached".to_string()));
+        let near = build_flow_throttle_task("fb-1", &flow("10.0.0.9"), 32, 32, 900, &now_at(edge))
+            .unwrap();
+        assert_eq!(
+            admit_release_task(&path2, &near, &[], 900, &now_at(edge)),
+            Err("lease cumulative limit reached".to_string())
+        );
     }
 
     fn terminal_filler(n: usize, at: f64) -> ReleaseTask {
-        let mut task = build_release_task(&format!("fill-{n}"), "redirect", "br0", "10.1.0.1", 22, 12222, 0, 30, &LeaseNow::wall_only(at)).unwrap();
+        let mut task = build_release_task(
+            &format!("fill-{n}"),
+            "redirect",
+            "br0",
+            "10.1.0.1",
+            22,
+            12222,
+            0,
+            30,
+            &LeaseNow::wall_only(at),
+        )
+        .unwrap();
         task.status = "released".to_string();
         task.event_epoch = Some(at - 1.0);
         task
@@ -4209,15 +5236,26 @@ mod tests {
         let path = test_path("ledger.json");
         let old = 1_000.0;
         let count = COMPACT_AT_TASKS + 10;
-        let tasks: Vec<ReleaseTask> = (0..count).map(|n| terminal_filler(n, old + n as f64 * 0.001)).collect();
+        let tasks: Vec<ReleaseTask> = (0..count)
+            .map(|n| terminal_filler(n, old + n as f64 * 0.001))
+            .collect();
         let replayed = tasks[5].clone();
         write_ledger(&path, tasks);
         assert_ne!(ledger_capacity(&path).unwrap()["state"], "ok");
         let now = old + COMPACT_MIN_AGE_SEC + 10.0;
-        let fresh = build_flow_throttle_task("fresh", &flow("10.0.0.20"), 32, 32, 300, &now_at(now)).unwrap();
-        assert!(matches!(admit_release_task(&path, &fresh, &[], 300, &now_at(now)).unwrap(), Admission::Prepared(_)));
+        let fresh =
+            build_flow_throttle_task("fresh", &flow("10.0.0.20"), 32, 32, 300, &now_at(now))
+                .unwrap();
+        assert!(matches!(
+            admit_release_task(&path, &fresh, &[], 300, &now_at(now)).unwrap(),
+            Admission::Prepared(_)
+        ));
         let ledger = load_ledger(&path).unwrap();
-        assert_eq!(ledger.tasks.len(), 1, "every old terminal task was compacted");
+        assert_eq!(
+            ledger.tasks.len(),
+            1,
+            "every old terminal task was compacted"
+        );
         assert_eq!(ledger.checkpoint.generation, 1);
         assert_eq!(ledger.checkpoint.compacted_total, count as u64);
         assert!(ledger.checkpoint.replay_watermark_epoch >= replayed.created_epoch);
@@ -4237,21 +5275,42 @@ mod tests {
         let path = test_path("ledger.json");
         let now = 50_000.0;
         // Recent terminal tasks (younger than COMPACT_MIN_AGE_SEC) fill it.
-        let mut tasks: Vec<ReleaseTask> = (0..ADMIT_MAX_TASKS).map(|n| terminal_filler(n, now - 10.0)).collect();
-        let mut held = build_release_task("held", "redirect", "br0", "10.2.0.1", 22, 12222, 0, 30, &LeaseNow::wall_only(now - 60.0)).unwrap();
+        let mut tasks: Vec<ReleaseTask> = (0..ADMIT_MAX_TASKS)
+            .map(|n| terminal_filler(n, now - 10.0))
+            .collect();
+        let mut held = build_release_task(
+            "held",
+            "redirect",
+            "br0",
+            "10.2.0.1",
+            22,
+            12222,
+            0,
+            30,
+            &LeaseNow::wall_only(now - 60.0),
+        )
+        .unwrap();
         held.status = "active".to_string();
         tasks.push(held.clone());
         write_ledger(&path, tasks);
         assert_eq!(ledger_capacity(&path).unwrap()["state"], "full");
-        let fresh = build_flow_throttle_task("fresh", &flow("10.0.0.21"), 32, 32, 300, &now_at(now)).unwrap();
+        let fresh =
+            build_flow_throttle_task("fresh", &flow("10.0.0.21"), 32, 32, 300, &now_at(now))
+                .unwrap();
         let error = admit_release_task(&path, &fresh, &[], 300, &now_at(now)).unwrap_err();
         assert!(error.contains("capacity reached"), "{error}");
         // The held lease is due and is still released.
         let runner = FakeRunner::new(vec![
             ok_json(json!({"nftables": []})),
-            Ok(CommandResult { returncode: 1, stdout: String::new(), stderr: "conntrack v1.4.8 (conntrack-tools): 0 flow entries have been deleted.".to_string() }),
+            Ok(CommandResult {
+                returncode: 1,
+                stdout: String::new(),
+                stderr: "conntrack v1.4.8 (conntrack-tools): 0 flow entries have been deleted."
+                    .to_string(),
+            }),
         ]);
-        let outcomes = process_due_releases_with_runner(&path, &LeaseNow::wall_only(now), &runner).unwrap();
+        let outcomes =
+            process_due_releases_with_runner(&path, &LeaseNow::wall_only(now), &runner).unwrap();
         assert_eq!(outcomes.len(), 1);
         assert_eq!(outcomes[0].status, "released");
         // The maintenance entry compacts nothing that is recent.
@@ -4261,16 +5320,23 @@ mod tests {
         let report = compact_release_ledger(&path, later).unwrap();
         assert!(report["compacted"].as_u64().unwrap() as usize >= ADMIT_MAX_TASKS);
         assert_eq!(report["capacity"]["state"], "ok");
-        let later_task = build_flow_throttle_task("later", &flow("10.0.0.21"), 32, 32, 300, &now_at(later)).unwrap();
+        let later_task =
+            build_flow_throttle_task("later", &flow("10.0.0.21"), 32, 32, 300, &now_at(later))
+                .unwrap();
         assert!(admit_release_task(&path, &later_task, &[], 300, &now_at(later)).is_ok());
     }
 
     #[test]
     fn a_lease_left_prepared_by_a_crash_is_released_at_restart_never_activated() {
         let path = test_path("ledger.json");
-        let task = build_flow_throttle_task("crash", &flow("10.0.0.30"), 32, 32, 300, &now_at(100.0)).unwrap();
+        let task =
+            build_flow_throttle_task("crash", &flow("10.0.0.30"), 32, 32, 300, &now_at(100.0))
+                .unwrap();
         prepare_release_task(&path, &task).unwrap();
-        assert_eq!(recover_unconfirmed_on_start(&path, &now_at(110.0)).unwrap(), 1);
+        assert_eq!(
+            recover_unconfirmed_on_start(&path, &now_at(110.0)).unwrap(),
+            1
+        );
         let ledger = load_ledger(&path).unwrap();
         assert_eq!(ledger.tasks[0].status, "uncertain");
         assert_eq!(ledger.tasks[0].due_epoch, 110.0);
@@ -4278,40 +5344,82 @@ mod tests {
         // The next sweep deletes whatever owned rule exists.
         let runner = FakeRunner::new(vec![
             ok_json(json!({"nftables": [flow_rule(&task, 3, 32)]})),
-            Ok(CommandResult { returncode: 0, stdout: String::new(), stderr: String::new() }),
+            Ok(CommandResult {
+                returncode: 0,
+                stdout: String::new(),
+                stderr: String::new(),
+            }),
             ok_json(json!({"nftables": []})),
         ]);
         let outcomes = process_due_releases_with_runner(&path, &now_at(110.5), &runner).unwrap();
         assert_eq!(outcomes[0].status, "released");
         // A second start finds nothing to recover.
-        assert_eq!(recover_unconfirmed_on_start(&path, &now_at(120.0)).unwrap(), 0);
+        assert_eq!(
+            recover_unconfirmed_on_start(&path, &now_at(120.0)).unwrap(),
+            0
+        );
     }
 
     #[test]
     fn an_abandoned_apply_is_due_at_once_on_both_clocks() {
         let path = test_path("ledger.json");
-        let task = build_flow_throttle_task("ab", &flow("10.0.0.31"), 32, 32, 300, &now_at(100.0)).unwrap();
+        let task = build_flow_throttle_task("ab", &flow("10.0.0.31"), 32, 32, 300, &now_at(100.0))
+            .unwrap();
         prepare_release_task(&path, &task).unwrap();
-        let later = LeaseNow { wall_epoch: 101.0, boottime_ns: Some(5_001_000_000_000), boot_id: Some("b001-1".to_string()) };
+        let later = LeaseNow {
+            wall_epoch: 101.0,
+            boottime_ns: Some(5_001_000_000_000),
+            boot_id: Some("b001-1".to_string()),
+        };
         abandon_release_task(&path, &task.task_id, "apply_unconfirmed", &later).unwrap();
         let ledger = load_ledger(&path).unwrap();
         assert_eq!(ledger.tasks[0].status, "uncertain");
-        assert_eq!(lease_expiry(&ledger.tasks[0], &later), Some(ExpiryClock::Monotonic));
+        assert_eq!(
+            lease_expiry(&ledger.tasks[0], &later),
+            Some(ExpiryClock::Monotonic)
+        );
         assert!(abandon_release_task(&path, &task.task_id, "again", &later).is_err());
     }
 
     #[test]
     fn a_v1_ledger_is_read_and_an_unknown_schema_or_mechanism_is_refused() {
         let path = test_path("ledger.json");
-        let task = build_release_task("v1", "redirect", "br0", "10.0.0.8", 22, 12222, 0, 30, &LeaseNow::wall_only(100.0)).unwrap();
-        fs::write(&path, json!({"schema_version": "azazel-release-ledger/v1", "tasks": [task]}).to_string()).unwrap();
+        let task = build_release_task(
+            "v1",
+            "redirect",
+            "br0",
+            "10.0.0.8",
+            22,
+            12222,
+            0,
+            30,
+            &LeaseNow::wall_only(100.0),
+        )
+        .unwrap();
+        fs::write(
+            &path,
+            json!({"schema_version": "azazel-release-ledger/v1", "tasks": [task]}).to_string(),
+        )
+        .unwrap();
         assert_eq!(load_ledger(&path).unwrap().tasks.len(), 1);
-        fs::write(&path, json!({"schema_version": "azazel-release-ledger/v9", "tasks": []}).to_string()).unwrap();
+        fs::write(
+            &path,
+            json!({"schema_version": "azazel-release-ledger/v9", "tasks": []}).to_string(),
+        )
+        .unwrap();
         assert!(load_ledger(&path).is_err());
         let mut odd = task.clone();
         odd.mechanism = "tc_magic".to_string();
         assert!(validate_task(&odd).is_err());
-        let mut flow_task = build_flow_throttle_task("v2", &flow("10.0.0.8"), 32, 32, 30, &LeaseNow::wall_only(100.0)).unwrap();
+        let mut flow_task = build_flow_throttle_task(
+            "v2",
+            &flow("10.0.0.8"),
+            32,
+            32,
+            30,
+            &LeaseNow::wall_only(100.0),
+        )
+        .unwrap();
         assert!(validate_task(&flow_task).is_ok());
         flow_task.destination_ip = "2001:db8::1".to_string();
         assert!(validate_task(&flow_task).is_err());
@@ -4320,13 +5428,23 @@ mod tests {
     #[test]
     fn the_sweep_never_releases_a_lease_whose_apply_is_in_flight() {
         let path = test_path("ledger.json");
-        let at = LeaseNow { wall_epoch: 1_000.0, boottime_ns: Some(9_000_000_000_000), boot_id: Some("b001-2".to_string()) };
-        let task = build_flow_throttle_task("inflight", &flow("10.0.0.40"), 32, 32, 30, &at).unwrap();
-        let Admission::Prepared(task) = admit_release_task(&path, &task, &[], 30, &at).unwrap() else { panic!() };
+        let at = LeaseNow {
+            wall_epoch: 1_000.0,
+            boottime_ns: Some(9_000_000_000_000),
+            boot_id: Some("b001-2".to_string()),
+        };
+        let task =
+            build_flow_throttle_task("inflight", &flow("10.0.0.40"), 32, 32, 30, &at).unwrap();
+        let Admission::Prepared(task) = admit_release_task(&path, &task, &[], 30, &at).unwrap()
+        else {
+            panic!()
+        };
         // Due on every clock (another boot), yet being applied: untouched.
         let later = LeaseNow::wall_only(2_000.0);
         let runner = FakeRunner::new(vec![]);
-        assert!(process_due_releases_with_runner(&path, &later, &runner).unwrap().is_empty());
+        assert!(process_due_releases_with_runner(&path, &later, &runner)
+            .unwrap()
+            .is_empty());
         assert!(runner.calls.lock().unwrap().is_empty());
         // Once the apply is over (here: abandoned), the sweep releases it.
         abandon_release_task(&path, &task.task_id, "apply_unconfirmed", &later).unwrap();
@@ -4339,40 +5457,98 @@ mod tests {
     #[test]
     fn the_same_alert_is_refused_whatever_action_or_mechanism_it_maps_to() {
         let path = test_path("ledger.json");
-        let mut first = build_flow_throttle_task("tr-a", &flow("10.0.0.50"), 32, 32, 300, &now_at(500.0)).unwrap();
+        let mut first =
+            build_flow_throttle_task("tr-a", &flow("10.0.0.50"), 32, 32, 300, &now_at(500.0))
+                .unwrap();
         first.event_key = "event-00000000000000aa".to_string();
         assert!(admit_release_task(&path, &first, &[], 300, &now_at(500.0)).is_ok());
         // The same alert decided differently (another trace, action, scope).
-        let mut other = build_flow_redirect_task("tr-b", &flow("10.0.0.50"), "lan0", 12222, 300, &now_at(501.0)).unwrap();
+        let mut other = build_flow_redirect_task(
+            "tr-b",
+            &flow("10.0.0.50"),
+            "lan0",
+            12222,
+            300,
+            &now_at(501.0),
+        )
+        .unwrap();
         other.event_key = first.event_key.clone();
         let error = admit_release_task(&path, &other, &[], 300, &now_at(501.0)).unwrap_err();
-        assert!(error.contains("this alert already led to a lease"), "{error}");
+        assert!(
+            error.contains("this alert already led to a lease"),
+            "{error}"
+        );
     }
 
     #[test]
     fn a_v1_ledger_sets_a_migration_boundary_at_its_last_write() {
         let path = test_path("ledger.json");
-        let task = build_release_task("v1", "redirect", "br0", "10.0.0.8", 22, 12222, 0, 30, &LeaseNow::wall_only(100.0)).unwrap();
-        fs::write(&path, json!({"schema_version": "azazel-release-ledger/v1", "tasks": [task]}).to_string()).unwrap();
-        let written = fs::metadata(&path).unwrap().modified().unwrap().duration_since(UNIX_EPOCH).unwrap().as_secs_f64();
+        let task = build_release_task(
+            "v1",
+            "redirect",
+            "br0",
+            "10.0.0.8",
+            22,
+            12222,
+            0,
+            30,
+            &LeaseNow::wall_only(100.0),
+        )
+        .unwrap();
+        fs::write(
+            &path,
+            json!({"schema_version": "azazel-release-ledger/v1", "tasks": [task]}).to_string(),
+        )
+        .unwrap();
+        let written = fs::metadata(&path)
+            .unwrap()
+            .modified()
+            .unwrap()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs_f64();
         let ledger = load_ledger(&path).unwrap();
         assert_eq!(ledger.checkpoint.generation, 1);
-        assert_eq!(ledger.checkpoint.replay_watermark_epoch, written + V1_MIGRATION_FUTURE_SEC);
+        assert_eq!(
+            ledger.checkpoint.replay_watermark_epoch,
+            written + V1_MIGRATION_FUTURE_SEC
+        );
         // Read again: the same boundary.
-        assert_eq!(load_ledger(&path).unwrap().checkpoint.replay_watermark_epoch, written + V1_MIGRATION_FUTURE_SEC);
+        assert_eq!(
+            load_ledger(&path)
+                .unwrap()
+                .checkpoint
+                .replay_watermark_epoch,
+            written + V1_MIGRATION_FUTURE_SEC
+        );
         // A task time later than the file's mtime (the previous core's clock
         // stepped back before it wrote) moves the boundary to that time.
         let mut late = task.clone();
         late.updated_epoch = written + 500.0;
         late.due_epoch = written + 600.0;
         late.next_attempt_epoch = written + 600.0;
-        fs::write(&path, json!({"schema_version": "azazel-release-ledger/v1", "tasks": [late]}).to_string()).unwrap();
+        fs::write(
+            &path,
+            json!({"schema_version": "azazel-release-ledger/v1", "tasks": [late]}).to_string(),
+        )
+        .unwrap();
         let file = OpenOptions::new().write(true).open(&path).unwrap();
-        file.set_modified(UNIX_EPOCH + Duration::from_secs_f64(written - 300.0)).unwrap();
-        let mark = load_ledger(&path).unwrap().checkpoint.replay_watermark_epoch;
-        assert!((mark - (written + 500.0 + V1_MIGRATION_FUTURE_SEC)).abs() < 1e-3, "{mark}");
+        file.set_modified(UNIX_EPOCH + Duration::from_secs_f64(written - 300.0))
+            .unwrap();
+        let mark = load_ledger(&path)
+            .unwrap()
+            .checkpoint
+            .replay_watermark_epoch;
+        assert!(
+            (mark - (written + 500.0 + V1_MIGRATION_FUTURE_SEC)).abs() < 1e-3,
+            "{mark}"
+        );
         // An empty v1 ledger handled nothing: no boundary.
-        fs::write(&path, json!({"schema_version": "azazel-release-ledger/v1", "tasks": []}).to_string()).unwrap();
+        fs::write(
+            &path,
+            json!({"schema_version": "azazel-release-ledger/v1", "tasks": []}).to_string(),
+        )
+        .unwrap();
         assert_eq!(load_ledger(&path).unwrap().checkpoint.generation, 0);
     }
 
@@ -4393,35 +5569,109 @@ mod tests {
     #[test]
     fn a_redirect_release_clears_only_the_owned_flows_connections_and_reports_it_apart() {
         let path = test_path("ledger.json");
-        let task = build_flow_redirect_task("rd", &flow("10.0.0.60"), "lan0", 12222, 30, &LeaseNow::wall_only(100.0)).unwrap();
+        let task = build_flow_redirect_task(
+            "rd",
+            &flow("10.0.0.60"),
+            "lan0",
+            12222,
+            30,
+            &LeaseNow::wall_only(100.0),
+        )
+        .unwrap();
         prepare_release_task(&path, &task).unwrap();
         activate_release_task(&path, &task.task_id, 100.5).unwrap();
-        let one = FakeRunner::new(vec![ok_json(json!({"nftables": [redirect_rule(&task, 4)]}))]);
+        let one = FakeRunner::new(vec![ok_json(
+            json!({"nftables": [redirect_rule(&task, 4)]}),
+        )]);
         assert_eq!(owned_state_matches_plan_with_runner(&task, &one), Ok(true));
         let runner = FakeRunner::new(vec![
             ok_json(json!({"nftables": [redirect_rule(&task, 4)]})),
-            Ok(CommandResult { returncode: 0, stdout: String::new(), stderr: String::new() }),
+            Ok(CommandResult {
+                returncode: 0,
+                stdout: String::new(),
+                stderr: String::new(),
+            }),
             ok_json(json!({"nftables": []})),
             ok_json(json!({"nftables": []})), // ruleset: no other ct mark user
-            Ok(CommandResult { returncode: 0, stdout: String::new(), stderr: "1 flow entries have been deleted.".to_string() }),
+            Ok(CommandResult {
+                returncode: 0,
+                stdout: String::new(),
+                stderr: "1 flow entries have been deleted.".to_string(),
+            }),
         ]);
-        let outcomes = process_due_releases_with_runner(&path, &LeaseNow::wall_only(131.0), &runner).unwrap();
+        let outcomes =
+            process_due_releases_with_runner(&path, &LeaseNow::wall_only(131.0), &runner).unwrap();
         assert_eq!(outcomes[0].status, "released");
         assert_eq!(outcomes[0].postcondition["existing_connections"], "cleared");
         let calls = runner.calls.lock().unwrap();
         let mark = task.ct_mark.to_string();
         assert_eq!(task.ct_mark & 0xFFF0_0000, CT_MARK_PREFIX);
-        let conntrack = strings(&["conntrack", "-D", "-p", "tcp", "--orig-src", "10.0.0.60", "--orig-dst", "10.20.0.5", "--dport", "22", "--mark", &mark]);
+        let conntrack = strings(&[
+            "conntrack",
+            "-D",
+            "-p",
+            "tcp",
+            "--orig-src",
+            "10.0.0.60",
+            "--orig-dst",
+            "10.20.0.5",
+            "--dport",
+            "22",
+            "--mark",
+            &mark,
+        ]);
         assert_eq!(calls[3], strings(&["nft", "-j", "list", "ruleset"]));
         assert_eq!(calls[4], conntrack);
         assert!(allowed_release_command(&conntrack));
         // Anything wider is not an allowed release command.
         assert!(!allowed_release_command(&strings(&["conntrack", "-F"])));
-        assert!(!allowed_release_command(&strings(&["conntrack", "-D", "-p", "tcp", "--orig-src", "10.0.0.0/8", "--dport", "22"])));
-        assert!(!allowed_release_command(&strings(&["conntrack", "-D", "-p", "udp", "--orig-src", "10.0.0.60", "--dport", "22"])));
+        assert!(!allowed_release_command(&strings(&[
+            "conntrack",
+            "-D",
+            "-p",
+            "tcp",
+            "--orig-src",
+            "10.0.0.0/8",
+            "--dport",
+            "22"
+        ])));
+        assert!(!allowed_release_command(&strings(&[
+            "conntrack",
+            "-D",
+            "-p",
+            "udp",
+            "--orig-src",
+            "10.0.0.60",
+            "--dport",
+            "22"
+        ])));
         // A flow redirect's delete must name its mark (an Azazel mark).
-        assert!(!allowed_release_command(&strings(&["conntrack", "-D", "-p", "tcp", "--orig-src", "10.0.0.60", "--orig-dst", "10.20.0.5", "--dport", "22"])));
-        assert!(!allowed_release_command(&strings(&["conntrack", "-D", "-p", "tcp", "--orig-src", "10.0.0.60", "--orig-dst", "10.20.0.5", "--dport", "22", "--mark", "7"])));
+        assert!(!allowed_release_command(&strings(&[
+            "conntrack",
+            "-D",
+            "-p",
+            "tcp",
+            "--orig-src",
+            "10.0.0.60",
+            "--orig-dst",
+            "10.20.0.5",
+            "--dport",
+            "22"
+        ])));
+        assert!(!allowed_release_command(&strings(&[
+            "conntrack",
+            "-D",
+            "-p",
+            "tcp",
+            "--orig-src",
+            "10.0.0.60",
+            "--orig-dst",
+            "10.20.0.5",
+            "--dport",
+            "22",
+            "--mark",
+            "7"
+        ])));
         // No match is reported as such; no tool is reported, not hidden.
         let path = test_path("ledger.json");
         prepare_release_task(&path, &task).unwrap();
@@ -4429,10 +5679,19 @@ mod tests {
         let runner = FakeRunner::new(vec![
             ok_json(json!({"nftables": []})),
             ok_json(json!({"nftables": []})),
-            Ok(CommandResult { returncode: 1, stdout: String::new(), stderr: "conntrack v1.4.7 (conntrack-tools): 0 flow entries have been deleted.".to_string() }),
+            Ok(CommandResult {
+                returncode: 1,
+                stdout: String::new(),
+                stderr: "conntrack v1.4.7 (conntrack-tools): 0 flow entries have been deleted."
+                    .to_string(),
+            }),
         ]);
-        let outcomes = process_due_releases_with_runner(&path, &LeaseNow::wall_only(131.0), &runner).unwrap();
-        assert_eq!(outcomes[0].postcondition["existing_connections"], "none_found");
+        let outcomes =
+            process_due_releases_with_runner(&path, &LeaseNow::wall_only(131.0), &runner).unwrap();
+        assert_eq!(
+            outcomes[0].postcondition["existing_connections"],
+            "none_found"
+        );
         let path = test_path("ledger.json");
         prepare_release_task(&path, &task).unwrap();
         activate_release_task(&path, &task.task_id, 100.5).unwrap();
@@ -4442,13 +5701,23 @@ mod tests {
         for failure in [
             Err("release binary not found in trusted directories: conntrack".to_string()),
             Err("command timeout".to_string()),
-            Ok(CommandResult { returncode: 2, stdout: String::new(), stderr: "Operation not permitted".to_string() }),
+            Ok(CommandResult {
+                returncode: 2,
+                stdout: String::new(),
+                stderr: "Operation not permitted".to_string(),
+            }),
         ] {
             let path = test_path("ledger.json");
             prepare_release_task(&path, &task).unwrap();
             activate_release_task(&path, &task.task_id, 100.5).unwrap();
-            let runner = FakeRunner::new(vec![ok_json(json!({"nftables": []})), ok_json(json!({"nftables": []})), failure]);
-            let outcomes = process_due_releases_with_runner(&path, &LeaseNow::wall_only(131.0), &runner).unwrap();
+            let runner = FakeRunner::new(vec![
+                ok_json(json!({"nftables": []})),
+                ok_json(json!({"nftables": []})),
+                failure,
+            ]);
+            let outcomes =
+                process_due_releases_with_runner(&path, &LeaseNow::wall_only(131.0), &runner)
+                    .unwrap();
             assert_eq!(outcomes[0].status, "retry_pending");
             assert_eq!(outcomes[0].result, "connections_not_cleared");
             assert_eq!(outcomes[0].postcondition["rule_absent"], true);
@@ -4458,9 +5727,15 @@ mod tests {
             let runner = FakeRunner::new(vec![
                 ok_json(json!({"nftables": []})),
                 ok_json(json!({"nftables": []})),
-                Ok(CommandResult { returncode: 0, stdout: String::new(), stderr: "1 flow entries have been deleted.".to_string() }),
+                Ok(CommandResult {
+                    returncode: 0,
+                    stdout: String::new(),
+                    stderr: "1 flow entries have been deleted.".to_string(),
+                }),
             ]);
-            let outcomes = process_due_releases_with_runner(&path, &LeaseNow::wall_only(200.0), &runner).unwrap();
+            let outcomes =
+                process_due_releases_with_runner(&path, &LeaseNow::wall_only(200.0), &runner)
+                    .unwrap();
             assert_eq!(outcomes[0].status, "released");
             assert_eq!(outcomes[0].postcondition["existing_connections"], "cleared");
         }
@@ -4479,22 +5754,53 @@ mod tests {
         let path = test_path("ledger.json");
         let t0 = 100_000.0;
         let cap = t0 + MAX_CUMULATIVE_LEASE_SEC as f64;
-        let first = build_flow_throttle_task("cd-0", &flow("10.0.0.70"), 32, 32, 900, &now_at(t0)).unwrap();
-        let Admission::Prepared(lease) = admit_release_task(&path, &first, &[], 900, &now_at(t0)).unwrap() else { panic!() };
-        assert_eq!(lease.cooldown_until_epoch, None, "a lease that ends before the bound sets no cooldown");
+        let first =
+            build_flow_throttle_task("cd-0", &flow("10.0.0.70"), 32, 32, 900, &now_at(t0)).unwrap();
+        let Admission::Prepared(lease) =
+            admit_release_task(&path, &first, &[], 900, &now_at(t0)).unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(
+            lease.cooldown_until_epoch, None,
+            "a lease that ends before the bound sets no cooldown"
+        );
         activate_release_task(&path, &lease.task_id, t0).unwrap();
         release_all(&path, t0 + 901.0);
         // Near the family's end: the new lease is cut at the bound and the
         // flow's cooldown is recorded with it.
-        let late = build_flow_throttle_task("cd-1", &flow("10.0.0.70"), 32, 32, 900, &now_at(cap - 200.0)).unwrap();
-        let Admission::Prepared(last) = admit_release_task(&path, &late, &[], 900, &now_at(cap - 200.0)).unwrap() else { panic!() };
+        let late = build_flow_throttle_task(
+            "cd-1",
+            &flow("10.0.0.70"),
+            32,
+            32,
+            900,
+            &now_at(cap - 200.0),
+        )
+        .unwrap();
+        let Admission::Prepared(last) =
+            admit_release_task(&path, &late, &[], 900, &now_at(cap - 200.0)).unwrap()
+        else {
+            panic!()
+        };
         assert_eq!(last.due_epoch, cap);
-        assert_eq!(last.cooldown_until_epoch, Some(cap + FLOW_COOLDOWN_SEC as f64));
+        assert_eq!(
+            last.cooldown_until_epoch,
+            Some(cap + FLOW_COOLDOWN_SEC as f64)
+        );
         activate_release_task(&path, &last.task_id, cap - 200.0).unwrap();
         release_all(&path, cap + 1.0);
 
         let alert = |n: u32, at: f64| {
-            let mut t = build_flow_throttle_task(&format!("cd-a{n}"), &flow("10.0.0.70"), 32, 32, 900, &now_at(at)).unwrap();
+            let mut t = build_flow_throttle_task(
+                &format!("cd-a{n}"),
+                &flow("10.0.0.70"),
+                32,
+                32,
+                900,
+                &now_at(at),
+            )
+            .unwrap();
             t.event_key = format!("event-{:016x}", n);
             t
         };
@@ -4504,14 +5810,25 @@ mod tests {
         for (n, ttl) in [(1, 30), (2, 900), (3, u64::MAX)] {
             assert_eq!(
                 admit_release_task(&path, &alert(n, cap + 10.0), &[], ttl, &now_at(cap + 10.0)),
-                Ok(Admission::Cooldown { until_epoch: cap + FLOW_COOLDOWN_SEC as f64 })
+                Ok(Admission::Cooldown {
+                    until_epoch: cap + FLOW_COOLDOWN_SEC as f64
+                })
             );
         }
         assert_eq!(load_ledger(&path).unwrap().tasks.len(), before);
         // A restart reads the same ledger: still in cooldown.
         let mut reloaded = load_ledger(&path).unwrap();
         save_ledger(&path, &mut reloaded).unwrap();
-        assert!(matches!(admit_release_task(&path, &alert(4, cap + 300.0), &[], 900, &now_at(cap + 300.0)), Ok(Admission::Cooldown { .. })));
+        assert!(matches!(
+            admit_release_task(
+                &path,
+                &alert(4, cap + 300.0),
+                &[],
+                900,
+                &now_at(cap + 300.0)
+            ),
+            Ok(Admission::Cooldown { .. })
+        ));
         // A generation migration during the cooldown keeps it: its lease is
         // younger than COMPACT_MIN_AGE_SEC.
         let mut ledger = load_ledger(&path).unwrap();
@@ -4519,13 +5836,40 @@ mod tests {
             ledger.tasks.push(terminal_filler(n, 1_000.0));
         }
         save_ledger(&path, &mut ledger).unwrap();
-        let other = build_flow_throttle_task("cd-other", &flow("10.0.0.71"), 32, 32, 300, &now_at(cap + 400.0)).unwrap();
-        assert!(matches!(admit_release_task(&path, &other, &[], 300, &now_at(cap + 400.0)), Ok(Admission::Prepared(_))));
-        assert!(load_ledger(&path).unwrap().checkpoint.generation >= 1, "the migration ran");
-        assert!(matches!(admit_release_task(&path, &alert(5, cap + 500.0), &[], 900, &now_at(cap + 500.0)), Ok(Admission::Cooldown { .. })));
+        let other = build_flow_throttle_task(
+            "cd-other",
+            &flow("10.0.0.71"),
+            32,
+            32,
+            300,
+            &now_at(cap + 400.0),
+        )
+        .unwrap();
+        assert!(matches!(
+            admit_release_task(&path, &other, &[], 300, &now_at(cap + 400.0)),
+            Ok(Admission::Prepared(_))
+        ));
+        assert!(
+            load_ledger(&path).unwrap().checkpoint.generation >= 1,
+            "the migration ran"
+        );
+        assert!(matches!(
+            admit_release_task(
+                &path,
+                &alert(5, cap + 500.0),
+                &[],
+                900,
+                &now_at(cap + 500.0)
+            ),
+            Ok(Admission::Cooldown { .. })
+        ));
         // After the cooldown: a new family may start, on a new alert only.
         let after = cap + FLOW_COOLDOWN_SEC as f64 + 1.0;
-        let Admission::Prepared(fresh) = admit_release_task(&path, &alert(6, after), &[], 900, &now_at(after)).unwrap() else { panic!() };
+        let Admission::Prepared(fresh) =
+            admit_release_task(&path, &alert(6, after), &[], 900, &now_at(after)).unwrap()
+        else {
+            panic!()
+        };
         assert_eq!(fresh.family_started_epoch, Some(after));
         assert_eq!(fresh.cooldown_until_epoch, None);
     }
@@ -4535,32 +5879,65 @@ mod tests {
         let path = test_path("ledger.json");
         let t0 = 200_000.0;
         let cap = t0 + MAX_CUMULATIVE_LEASE_SEC as f64;
-        let mut first = build_flow_throttle_task("ce-0", &flow("10.0.0.72"), 32, 32, 900, &now_at(t0)).unwrap();
+        let mut first =
+            build_flow_throttle_task("ce-0", &flow("10.0.0.72"), 32, 32, 900, &now_at(t0)).unwrap();
         first.event_key = "event-00000000000000e0".to_string();
-        let Admission::Prepared(lease) = admit_release_task(&path, &first, &[], 900, &now_at(t0)).unwrap() else { panic!() };
+        let Admission::Prepared(lease) =
+            admit_release_task(&path, &first, &[], 900, &now_at(t0)).unwrap()
+        else {
+            panic!()
+        };
         activate_release_task(&path, &lease.task_id, t0).unwrap();
         // Keep the lease near its end and extend it up to the bound.
         let mut at = t0;
         for (n, offset) in (1..=MAX_LEASE_EXTENSIONS).zip([890.0, 1780.0, 2700.0]) {
             at = t0 + offset;
-            let mut next = build_flow_throttle_task(&format!("ce-{n}"), &flow("10.0.0.72"), 32, 32, 900, &now_at(at)).unwrap();
+            let mut next = build_flow_throttle_task(
+                &format!("ce-{n}"),
+                &flow("10.0.0.72"),
+                32,
+                32,
+                900,
+                &now_at(at),
+            )
+            .unwrap();
             next.event_key = format!("event-00000000000000e{n}");
-            assert!(matches!(admit_release_task(&path, &next, &[], 900, &now_at(at)).unwrap(), Admission::Extended { .. }));
+            assert!(matches!(
+                admit_release_task(&path, &next, &[], 900, &now_at(at)).unwrap(),
+                Admission::Extended { .. }
+            ));
         }
-        let held = load_ledger(&path).unwrap().tasks.into_iter().find(|t| t.task_id == lease.task_id).unwrap();
+        let held = load_ledger(&path)
+            .unwrap()
+            .tasks
+            .into_iter()
+            .find(|t| t.task_id == lease.task_id)
+            .unwrap();
         assert_eq!(held.due_epoch, cap, "extended to the bound (last at {at})");
-        assert_eq!(held.cooldown_until_epoch, Some(cap + FLOW_COOLDOWN_SEC as f64));
+        assert_eq!(
+            held.cooldown_until_epoch,
+            Some(cap + FLOW_COOLDOWN_SEC as f64)
+        );
         release_all(&path, cap + 1.0);
-        let mut again = build_flow_throttle_task("ce-x", &flow("10.0.0.72"), 32, 32, 900, &now_at(cap + 5.0)).unwrap();
+        let mut again =
+            build_flow_throttle_task("ce-x", &flow("10.0.0.72"), 32, 32, 900, &now_at(cap + 5.0))
+                .unwrap();
         again.event_key = "event-00000000000000ef".to_string();
-        assert!(matches!(admit_release_task(&path, &again, &[], 900, &now_at(cap + 5.0)), Ok(Admission::Cooldown { .. })));
+        assert!(matches!(
+            admit_release_task(&path, &again, &[], 900, &now_at(cap + 5.0)),
+            Ok(Admission::Cooldown { .. })
+        ));
         // After the cooldown a replay of an alert that was executed (or
         // merged) is still refused by its event key: the cooldown neither
         // adds nor removes a replay guard.
         let after = cap + FLOW_COOLDOWN_SEC as f64 + 1.0;
-        let mut replay = build_flow_throttle_task("ce-0b", &flow("10.0.0.72"), 32, 32, 900, &now_at(after)).unwrap();
+        let mut replay =
+            build_flow_throttle_task("ce-0b", &flow("10.0.0.72"), 32, 32, 900, &now_at(after))
+                .unwrap();
         replay.event_key = "event-00000000000000e1".to_string();
-        assert!(admit_release_task(&path, &replay, &[], 900, &now_at(after)).unwrap_err().contains("already led to a lease"));
+        assert!(admit_release_task(&path, &replay, &[], 900, &now_at(after))
+            .unwrap_err()
+            .contains("already led to a lease"));
     }
 
     // -- Codex re-review Re521b ------------------------------------------
@@ -4568,13 +5945,31 @@ mod tests {
     /// Use up a throttle family of `src` ending at the returned cap.
     fn used_up_throttle(path: &str, src: &str, t0: f64) -> f64 {
         let cap = t0 + MAX_CUMULATIVE_LEASE_SEC as f64;
-        let late = build_flow_throttle_task(&format!("uu-{src}"), &flow(src), 32, 32, 900, &now_at(cap - 200.0)).unwrap();
-        let mut first = build_flow_throttle_task(&format!("uf-{src}"), &flow(src), 32, 32, 900, &now_at(t0)).unwrap();
+        let late = build_flow_throttle_task(
+            &format!("uu-{src}"),
+            &flow(src),
+            32,
+            32,
+            900,
+            &now_at(cap - 200.0),
+        )
+        .unwrap();
+        let mut first =
+            build_flow_throttle_task(&format!("uf-{src}"), &flow(src), 32, 32, 900, &now_at(t0))
+                .unwrap();
         first.event_key = format!("event-f-{src}");
-        let Admission::Prepared(a) = admit_release_task(path, &first, &[], 900, &now_at(t0)).unwrap() else { panic!() };
+        let Admission::Prepared(a) =
+            admit_release_task(path, &first, &[], 900, &now_at(t0)).unwrap()
+        else {
+            panic!()
+        };
         activate_release_task(path, &a.task_id, t0).unwrap();
         release_all(path, t0 + 901.0);
-        let Admission::Prepared(b) = admit_release_task(path, &late, &[], 900, &now_at(cap - 200.0)).unwrap() else { panic!() };
+        let Admission::Prepared(b) =
+            admit_release_task(path, &late, &[], 900, &now_at(cap - 200.0)).unwrap()
+        else {
+            panic!()
+        };
         activate_release_task(path, &b.task_id, cap - 200.0).unwrap();
         release_all(path, cap + 1.0);
         cap
@@ -4585,21 +5980,51 @@ mod tests {
     fn a_cooldown_holds_across_mechanisms_of_the_same_flow() {
         let path = test_path("ledger.json");
         let cap = used_up_throttle(&path, "10.0.0.80", 300_000.0);
-        let redirect = build_flow_redirect_task("ub-r", &flow("10.0.0.80"), "lan0", 12222, 300, &now_at(cap + 10.0)).unwrap();
-        assert!(matches!(admit_release_task(&path, &redirect, &[], 300, &now_at(cap + 10.0)), Ok(Admission::Cooldown { .. })));
+        let redirect = build_flow_redirect_task(
+            "ub-r",
+            &flow("10.0.0.80"),
+            "lan0",
+            12222,
+            300,
+            &now_at(cap + 10.0),
+        )
+        .unwrap();
+        assert!(matches!(
+            admit_release_task(&path, &redirect, &[], 300, &now_at(cap + 10.0)),
+            Ok(Admission::Cooldown { .. })
+        ));
         // And the other way: a redirect family used up, then a throttle.
         let path = test_path("ledger.json");
         let t0 = 310_000.0;
         let cap = t0 + MAX_CUMULATIVE_LEASE_SEC as f64;
-        let mut r = build_flow_redirect_task("ub-r2", &flow("10.0.0.81"), "lan0", 12222, 900, &now_at(cap - 200.0)).unwrap();
+        let mut r = build_flow_redirect_task(
+            "ub-r2",
+            &flow("10.0.0.81"),
+            "lan0",
+            12222,
+            900,
+            &now_at(cap - 200.0),
+        )
+        .unwrap();
         r.family_started_epoch = Some(t0);
-        let mut first = build_flow_redirect_task("ub-r1", &flow("10.0.0.81"), "lan0", 12222, 900, &now_at(t0)).unwrap();
+        let mut first =
+            build_flow_redirect_task("ub-r1", &flow("10.0.0.81"), "lan0", 12222, 900, &now_at(t0))
+                .unwrap();
         first.status = "released".to_string();
         prepare_release_task(&path, &first).unwrap();
-        let Admission::Prepared(b) = admit_release_task(&path, &r, &[], 900, &now_at(cap - 200.0)).unwrap() else { panic!() };
+        let Admission::Prepared(b) =
+            admit_release_task(&path, &r, &[], 900, &now_at(cap - 200.0)).unwrap()
+        else {
+            panic!()
+        };
         assert_eq!(b.due_epoch, cap);
-        let throttle = build_flow_throttle_task("ub-t", &flow("10.0.0.81"), 32, 32, 300, &now_at(cap + 10.0)).unwrap();
-        assert!(matches!(admit_release_task(&path, &throttle, &[], 300, &now_at(cap + 10.0)), Ok(Admission::Cooldown { .. })));
+        let throttle =
+            build_flow_throttle_task("ub-t", &flow("10.0.0.81"), 32, 32, 300, &now_at(cap + 10.0))
+                .unwrap();
+        assert!(matches!(
+            admit_release_task(&path, &throttle, &[], 300, &now_at(cap + 10.0)),
+            Ok(Admission::Cooldown { .. })
+        ));
     }
 
     /// Re521b-05: a cooldown added later to an old terminal task survives
@@ -4608,17 +6033,36 @@ mod tests {
     fn a_cooldown_added_to_an_old_released_task_survives_compaction_until_it_ends() {
         let path = test_path("ledger.json");
         let t = 400_000.0;
-        let short = build_flow_throttle_task("uc-0", &flow("10.0.0.82"), 32, 32, 30, &now_at(t)).unwrap();
-        let Admission::Prepared(a) = admit_release_task(&path, &short, &[], 30, &now_at(t)).unwrap() else { panic!() };
+        let short =
+            build_flow_throttle_task("uc-0", &flow("10.0.0.82"), 32, 32, 30, &now_at(t)).unwrap();
+        let Admission::Prepared(a) =
+            admit_release_task(&path, &short, &[], 30, &now_at(t)).unwrap()
+        else {
+            panic!()
+        };
         activate_release_task(&path, &a.task_id, t).unwrap();
         release_all(&path, t + 31.0);
         // Within MIN_LEASE_TTL_SEC of the family's end: refused, and the
         // cooldown is recorded on the old released task.
-        let near = build_flow_throttle_task("uc-1", &flow("10.0.0.82"), 32, 32, 900, &now_at(t + 3580.0)).unwrap();
-        assert_eq!(admit_release_task(&path, &near, &[], 900, &now_at(t + 3580.0)), Err("lease cumulative limit reached".to_string()));
-        let carrier = load_ledger(&path).unwrap().tasks.into_iter().find(|x| x.task_id == a.task_id).unwrap();
+        let near =
+            build_flow_throttle_task("uc-1", &flow("10.0.0.82"), 32, 32, 900, &now_at(t + 3580.0))
+                .unwrap();
+        assert_eq!(
+            admit_release_task(&path, &near, &[], 900, &now_at(t + 3580.0)),
+            Err("lease cumulative limit reached".to_string())
+        );
+        let carrier = load_ledger(&path)
+            .unwrap()
+            .tasks
+            .into_iter()
+            .find(|x| x.task_id == a.task_id)
+            .unwrap();
         assert_eq!(carrier.cooldown_until_epoch, Some(t + 4500.0));
-        assert_eq!(carrier.updated_epoch, t + 3580.0, "a cooldown counts the task as changed");
+        assert_eq!(
+            carrier.updated_epoch,
+            t + 3580.0,
+            "a cooldown counts the task as changed"
+        );
         // Automatic and manual migration at T+4300 (> COMPACT_MIN_AGE_SEC
         // after the release) keep it.
         let mut ledger = load_ledger(&path).unwrap();
@@ -4626,27 +6070,69 @@ mod tests {
             ledger.tasks.push(terminal_filler(n, 1_000.0));
         }
         save_ledger(&path, &mut ledger).unwrap();
-        let other = build_flow_throttle_task("uc-o", &flow("10.0.0.83"), 32, 32, 300, &now_at(t + 4300.0)).unwrap();
-        assert!(matches!(admit_release_task(&path, &other, &[], 300, &now_at(t + 4300.0)), Ok(Admission::Prepared(_))));
+        let other =
+            build_flow_throttle_task("uc-o", &flow("10.0.0.83"), 32, 32, 300, &now_at(t + 4300.0))
+                .unwrap();
+        assert!(matches!(
+            admit_release_task(&path, &other, &[], 300, &now_at(t + 4300.0)),
+            Ok(Admission::Prepared(_))
+        ));
         compact_release_ledger(&path, t + 4300.0).unwrap();
-        assert!(load_ledger(&path).unwrap().tasks.iter().any(|x| x.task_id == a.task_id));
-        let again = build_flow_throttle_task("uc-2", &flow("10.0.0.82"), 32, 32, 900, &now_at(t + 4400.0)).unwrap();
-        assert!(matches!(admit_release_task(&path, &again, &[], 900, &now_at(t + 4400.0)), Ok(Admission::Cooldown { .. })));
+        assert!(load_ledger(&path)
+            .unwrap()
+            .tasks
+            .iter()
+            .any(|x| x.task_id == a.task_id));
+        let again =
+            build_flow_throttle_task("uc-2", &flow("10.0.0.82"), 32, 32, 900, &now_at(t + 4400.0))
+                .unwrap();
+        assert!(matches!(
+            admit_release_task(&path, &again, &[], 900, &now_at(t + 4400.0)),
+            Ok(Admission::Cooldown { .. })
+        ));
         // The wall clock jumps far forward while this boot's monotonic
         // cooldown still runs: neither a migration nor admission ends it.
-        let jumped = LeaseNow { wall_epoch: t + 20_000.0, boottime_ns: now_at(t + 4410.0).boottime_ns, boot_id: Some("b001-1".to_string()) };
+        let jumped = LeaseNow {
+            wall_epoch: t + 20_000.0,
+            boottime_ns: now_at(t + 4410.0).boottime_ns,
+            boot_id: Some("b001-1".to_string()),
+        };
         let mut ledger = load_ledger(&path).unwrap();
         for n in 0..COMPACT_AT_TASKS {
             ledger.tasks.push(terminal_filler(10_000 + n, 1_000.0));
         }
         save_ledger(&path, &mut ledger).unwrap();
-        let other2 = build_flow_throttle_task("uc-o2", &flow("10.0.0.87"), 32, 32, 300, &jumped).unwrap();
-        assert!(matches!(admit_release_task(&path, &other2, &[], 300, &jumped), Ok(Admission::Prepared(_))));
-        assert!(load_ledger(&path).unwrap().tasks.iter().any(|x| x.task_id == a.task_id), "compacted while its cooldown runs");
-        let again2 = build_flow_throttle_task("uc-3", &flow("10.0.0.82"), 32, 32, 900, &jumped).unwrap();
-        assert!(matches!(admit_release_task(&path, &again2, &[], 900, &jumped), Ok(Admission::Cooldown { .. })));
+        let other2 =
+            build_flow_throttle_task("uc-o2", &flow("10.0.0.87"), 32, 32, 300, &jumped).unwrap();
+        assert!(matches!(
+            admit_release_task(&path, &other2, &[], 300, &jumped),
+            Ok(Admission::Prepared(_))
+        ));
+        assert!(
+            load_ledger(&path)
+                .unwrap()
+                .tasks
+                .iter()
+                .any(|x| x.task_id == a.task_id),
+            "compacted while its cooldown runs"
+        );
+        let again2 =
+            build_flow_throttle_task("uc-3", &flow("10.0.0.82"), 32, 32, 900, &jumped).unwrap();
+        assert!(matches!(
+            admit_release_task(&path, &again2, &[], 900, &jumped),
+            Ok(Admission::Cooldown { .. })
+        ));
         // Once it has ended (and a cooldown later), it may be compacted.
-        assert!(compact_release_ledger(&path, t + 4500.0 + FLOW_COOLDOWN_SEC as f64 + COMPACT_MIN_AGE_SEC).unwrap()["compacted"].as_u64().unwrap() > 0);
+        assert!(
+            compact_release_ledger(
+                &path,
+                t + 4500.0 + FLOW_COOLDOWN_SEC as f64 + COMPACT_MIN_AGE_SEC
+            )
+            .unwrap()["compacted"]
+                .as_u64()
+                .unwrap()
+                > 0
+        );
     }
 
     /// Re521b-06: in its own boot the cooldown follows the monotonic clock;
@@ -4662,48 +6148,125 @@ mod tests {
         };
         let mono_at = |wall: f64| now_at(wall).boottime_ns.unwrap();
         // Wall clock stepped back before the cooldown; monotonic 100 s in.
-        let back = LeaseNow { wall_epoch: cap - 100.0, boottime_ns: Some(mono_at(cap + 100.0)), boot_id: Some("b001-1".to_string()) };
-        assert!(matches!(probe("ud-1", back), Ok(Admission::Cooldown { .. })));
+        let back = LeaseNow {
+            wall_epoch: cap - 100.0,
+            boottime_ns: Some(mono_at(cap + 100.0)),
+            boot_id: Some("b001-1".to_string()),
+        };
+        assert!(matches!(
+            probe("ud-1", back),
+            Ok(Admission::Cooldown { .. })
+        ));
         // Wall clock stepped forward past its end; monotonic 200 s in.
-        let fwd = LeaseNow { wall_epoch: cap + 5000.0, boottime_ns: Some(mono_at(cap + 200.0)), boot_id: Some("b001-1".to_string()) };
+        let fwd = LeaseNow {
+            wall_epoch: cap + 5000.0,
+            boottime_ns: Some(mono_at(cap + 200.0)),
+            boot_id: Some("b001-1".to_string()),
+        };
         assert!(matches!(probe("ud-2", fwd), Ok(Admission::Cooldown { .. })));
         // Same boot, monotonic past the end: over.
-        assert!(matches!(probe("ud-3", now_at(cap + FLOW_COOLDOWN_SEC as f64 + 1.0)), Ok(Admission::Prepared(_))));
+        assert!(matches!(
+            probe("ud-3", now_at(cap + FLOW_COOLDOWN_SEC as f64 + 1.0)),
+            Ok(Admission::Prepared(_))
+        ));
 
         // Another boot, wall clock behind the recording: re-anchored on the
         // new boot for FLOW_COOLDOWN_SEC, then over.
         let path = test_path("ledger.json");
         let cap = used_up_throttle(&path, "10.0.0.85", 600_000.0);
-        let new_boot = |wall: f64, mono: u64| LeaseNow { wall_epoch: wall, boottime_ns: Some(mono), boot_id: Some("b002-2".to_string()) };
+        let new_boot = |wall: f64, mono: u64| LeaseNow {
+            wall_epoch: wall,
+            boottime_ns: Some(mono),
+            boot_id: Some("b002-2".to_string()),
+        };
         let probe2 = |label: &str, at: LeaseNow| {
             let t = build_flow_throttle_task(label, &flow("10.0.0.85"), 32, 32, 300, &at).unwrap();
             admit_release_task(&path, &t, &[], 300, &at)
         };
-        assert!(matches!(probe2("ue-1", new_boot(cap - 3000.0, 10_000_000_000)), Ok(Admission::Cooldown { .. })));
-        assert!(matches!(probe2("ue-2", new_boot(cap - 2500.0, 10_000_000_000 + 500_000_000_000)), Ok(Admission::Cooldown { .. })));
-        let over = new_boot(cap - 2000.0, 10_000_000_000 + (FLOW_COOLDOWN_SEC + 1) * 1_000_000_000);
-        assert!(matches!(probe2("ue-3", over), Ok(Admission::Prepared(_))), "a re-anchored cooldown ends");
+        assert!(matches!(
+            probe2("ue-1", new_boot(cap - 3000.0, 10_000_000_000)),
+            Ok(Admission::Cooldown { .. })
+        ));
+        assert!(matches!(
+            probe2(
+                "ue-2",
+                new_boot(cap - 2500.0, 10_000_000_000 + 500_000_000_000)
+            ),
+            Ok(Admission::Cooldown { .. })
+        ));
+        let over = new_boot(
+            cap - 2000.0,
+            10_000_000_000 + (FLOW_COOLDOWN_SEC + 1) * 1_000_000_000,
+        );
+        assert!(
+            matches!(probe2("ue-3", over), Ok(Admission::Prepared(_))),
+            "a re-anchored cooldown ends"
+        );
     }
 
     /// Re521b-07: our token on our IPs but another port, protocol or
     /// ingress is another flow's rule: never deleted.
     #[test]
     fn removal_needs_the_complete_flow_identity() {
-        let throttle = build_flow_throttle_task("ug", &flow("10.0.0.86"), 32, 32, 30, &LeaseNow::wall_only(100.0)).unwrap();
-        let redirect = build_flow_redirect_task("uh", &flow("10.0.0.86"), "lan0", 12222, 30, &LeaseNow::wall_only(100.0)).unwrap();
-        let other_port = { let mut r = flow_rule(&throttle, 3, 32); r["rule"]["expr"][2]["match"]["right"] = json!(23); r };
-        let other_proto = { let mut r = flow_rule(&throttle, 3, 32); r["rule"]["expr"][2]["match"]["left"]["payload"]["protocol"] = json!("udp"); r };
-        let other_iface = { let mut r = redirect_rule(&redirect, 4); r["rule"]["expr"][0]["match"]["right"] = json!("wan0"); r };
-        let other_rport = { let mut r = redirect_rule(&redirect, 4); r["rule"]["expr"][3]["match"]["right"] = json!(2222); r };
-        for (task, rule) in [(&throttle, other_port), (&throttle, other_proto), (&redirect, other_iface), (&redirect, other_rport)] {
+        let throttle = build_flow_throttle_task(
+            "ug",
+            &flow("10.0.0.86"),
+            32,
+            32,
+            30,
+            &LeaseNow::wall_only(100.0),
+        )
+        .unwrap();
+        let redirect = build_flow_redirect_task(
+            "uh",
+            &flow("10.0.0.86"),
+            "lan0",
+            12222,
+            30,
+            &LeaseNow::wall_only(100.0),
+        )
+        .unwrap();
+        let other_port = {
+            let mut r = flow_rule(&throttle, 3, 32);
+            r["rule"]["expr"][2]["match"]["right"] = json!(23);
+            r
+        };
+        let other_proto = {
+            let mut r = flow_rule(&throttle, 3, 32);
+            r["rule"]["expr"][2]["match"]["left"]["payload"]["protocol"] = json!("udp");
+            r
+        };
+        let other_iface = {
+            let mut r = redirect_rule(&redirect, 4);
+            r["rule"]["expr"][0]["match"]["right"] = json!("wan0");
+            r
+        };
+        let other_rport = {
+            let mut r = redirect_rule(&redirect, 4);
+            r["rule"]["expr"][3]["match"]["right"] = json!(2222);
+            r
+        };
+        for (task, rule) in [
+            (&throttle, other_port),
+            (&throttle, other_proto),
+            (&redirect, other_iface),
+            (&redirect, other_rport),
+        ] {
             let chain = owned_nft_chain(task).unwrap();
             let runner = FakeRunner::new(vec![ok_json(json!({"nftables": [rule]}))]);
             assert!(nft_owned_rules(task, chain, &runner).is_err(), "{rule}");
         }
         // Another rate or redirect port on the same flow is ours (deviating).
-        let deviating = { let mut r = redirect_rule(&redirect, 4); r["rule"]["expr"][5]["redirect"]["port"] = json!(1); r };
+        let deviating = {
+            let mut r = redirect_rule(&redirect, 4);
+            r["rule"]["expr"][5]["redirect"]["port"] = json!(1);
+            r
+        };
         let runner = FakeRunner::new(vec![ok_json(json!({"nftables": [deviating]}))]);
-        assert_eq!(nft_owned_rules(&redirect, "prerouting", &runner), Ok(vec![(4, false)]));
+        assert_eq!(
+            nft_owned_rules(&redirect, "prerouting", &runner),
+            Ok(vec![(4, false)])
+        );
     }
 
     // -- Codex third review Re521c ---------------------------------------
@@ -4712,11 +6275,27 @@ mod tests {
     #[test]
     fn a_v1_trace_is_refused_after_its_task_is_compacted() {
         let path = test_path("ledger.json");
-        let mut old = build_release_task("trace-v1-old", "throttle", "br0", "10.0.0.90", 22, 0, 1000, 30, &LeaseNow::wall_only(1_000.0)).unwrap();
+        let mut old = build_release_task(
+            "trace-v1-old",
+            "throttle",
+            "br0",
+            "10.0.0.90",
+            22,
+            0,
+            1000,
+            30,
+            &LeaseNow::wall_only(1_000.0),
+        )
+        .unwrap();
         old.status = "released".to_string();
-        fs::write(&path, json!({"schema_version": "azazel-release-ledger/v1", "tasks": [old]}).to_string()).unwrap();
+        fs::write(
+            &path,
+            json!({"schema_version": "azazel-release-ledger/v1", "tasks": [old]}).to_string(),
+        )
+        .unwrap();
         let file = OpenOptions::new().write(true).open(&path).unwrap();
-        file.set_modified(UNIX_EPOCH + Duration::from_secs_f64(1_000.0)).unwrap();
+        file.set_modified(UNIX_EPOCH + Duration::from_secs_f64(1_000.0))
+            .unwrap();
         let now = 100_000.0;
         // Fill and compact (automatically, then by hand): the old task goes.
         let mut ledger = load_ledger(&path).unwrap();
@@ -4724,15 +6303,38 @@ mod tests {
             ledger.tasks.push(terminal_filler(n, 1_500.0));
         }
         save_ledger(&path, &mut ledger).unwrap();
-        let other = build_flow_throttle_task("v1-other", &flow("10.0.0.91"), 32, 32, 300, &now_at(now)).unwrap();
+        let other =
+            build_flow_throttle_task("v1-other", &flow("10.0.0.91"), 32, 32, 300, &now_at(now))
+                .unwrap();
         assert!(admit_release_task(&path, &other, &[], 300, &now_at(now)).is_ok());
         compact_release_ledger(&path, now).unwrap();
         let ledger = load_ledger(&path).unwrap();
-        assert!(!ledger.tasks.iter().any(|t| t.trace_id == "trace-v1-old"), "the old task was compacted");
-        assert!(ledger.checkpoint.legacy_trace_ids.contains(&"trace-v1-old".to_string()));
+        assert!(
+            !ledger.tasks.iter().any(|t| t.trace_id == "trace-v1-old"),
+            "the old task was compacted"
+        );
+        assert!(ledger
+            .checkpoint
+            .legacy_trace_ids
+            .contains(&"trace-v1-old".to_string()));
         // The alert, dated after every boundary, is still refused by its trace.
-        let replay = build_flow_throttle_task("new-trace", &flow("10.0.0.90"), 32, 32, 300, &now_at(now + 1.0)).unwrap();
-        let error = admit_release_task(&path, &replay, &["trace-v1-old".to_string()], 300, &now_at(now + 1.0)).unwrap_err();
+        let replay = build_flow_throttle_task(
+            "new-trace",
+            &flow("10.0.0.90"),
+            32,
+            32,
+            300,
+            &now_at(now + 1.0),
+        )
+        .unwrap();
+        let error = admit_release_task(
+            &path,
+            &replay,
+            &["trace-v1-old".to_string()],
+            300,
+            &now_at(now + 1.0),
+        )
+        .unwrap_err();
         assert!(error.contains("under the previous core"), "{error}");
     }
 
@@ -4742,24 +6344,51 @@ mod tests {
     #[test]
     fn a_lease_waiting_for_connection_clean_up_is_neither_extended_nor_rescheduled() {
         let path = test_path("ledger.json");
-        let task = build_flow_redirect_task("cw", &flow("10.0.0.92"), "lan0", 12222, 30, &now_at(100.0)).unwrap();
+        let task =
+            build_flow_redirect_task("cw", &flow("10.0.0.92"), "lan0", 12222, 30, &now_at(100.0))
+                .unwrap();
         prepare_release_task(&path, &task).unwrap();
         activate_release_task(&path, &task.task_id, 100.5).unwrap();
-        let failing = FakeRunner::new(vec![ok_json(json!({"nftables": []})), ok_json(json!({"nftables": []})), Err("command timeout".to_string())]);
+        let failing = FakeRunner::new(vec![
+            ok_json(json!({"nftables": []})),
+            ok_json(json!({"nftables": []})),
+            Err("command timeout".to_string()),
+        ]);
         process_due_releases_with_runner(&path, &now_at(131.0), &failing).unwrap();
         let before = load_ledger(&path).unwrap().tasks[0].clone();
         assert_eq!(before.rule_removed_epoch, Some(131.0));
-        let again = build_flow_redirect_task("cw-2", &flow("10.0.0.92"), "lan0", 12222, 300, &now_at(132.0)).unwrap();
+        let again = build_flow_redirect_task(
+            "cw-2",
+            &flow("10.0.0.92"),
+            "lan0",
+            12222,
+            300,
+            &now_at(132.0),
+        )
+        .unwrap();
         let error = admit_release_task(&path, &again, &[], 300, &now_at(132.0)).unwrap_err();
         assert!(error.contains("being released"), "{error}");
         let after = load_ledger(&path).unwrap().tasks[0].clone();
-        assert_eq!((after.due_epoch, after.next_attempt_epoch, after.extensions), (before.due_epoch, before.next_attempt_epoch, before.extensions));
+        assert_eq!(
+            (after.due_epoch, after.next_attempt_epoch, after.extensions),
+            (
+                before.due_epoch,
+                before.next_attempt_epoch,
+                before.extensions
+            )
+        );
         let ok = FakeRunner::new(vec![
             ok_json(json!({"nftables": []})),
             ok_json(json!({"nftables": []})),
-            Ok(CommandResult { returncode: 0, stdout: String::new(), stderr: "1 flow entries have been deleted.".to_string() }),
+            Ok(CommandResult {
+                returncode: 0,
+                stdout: String::new(),
+                stderr: "1 flow entries have been deleted.".to_string(),
+            }),
         ]);
-        let outcomes = process_due_releases_with_runner(&path, &now_at(before.next_attempt_epoch + 0.5), &ok).unwrap();
+        let outcomes =
+            process_due_releases_with_runner(&path, &now_at(before.next_attempt_epoch + 0.5), &ok)
+                .unwrap();
         assert_eq!(outcomes[0].status, "released");
     }
 
@@ -4779,23 +6408,49 @@ mod tests {
         let connmark = json!([{"xt": {"type": "target", "name": "CONNMARK"}}]);
         for expr in [set_mark.clone(), match_mark, connmark] {
             let runner = FakeRunner::new(vec![ok_json(json!({"nftables": [rule(None, expr)]}))]);
-            assert_eq!(foreign_ct_mark_use(&runner).unwrap(), Some("fw/pre/9".to_string()));
+            assert_eq!(
+                foreign_ct_mark_use(&runner).unwrap(),
+                Some("fw/pre/9".to_string())
+            );
         }
         // Our own (owner-token) rules and unrelated rules are not.
         let ours = rule(Some("azazel-edge:release-0123456789abcdef"), set_mark);
-        let plain = rule(None, json!([{"match": {"op": "==", "left": {"meta": {"key": "mark"}}, "right": 1}}]));
+        let plain = rule(
+            None,
+            json!([{"match": {"op": "==", "left": {"meta": {"key": "mark"}}, "right": 1}}]),
+        );
         let runner = FakeRunner::new(vec![ok_json(json!({"nftables": [ours, plain]}))]);
         assert_eq!(foreign_ct_mark_use(&runner).unwrap(), None);
         // At release, a shared mark leaves the lease not released.
         let path = test_path("ledger.json");
-        let task = build_flow_redirect_task("cm", &flow("10.0.0.93"), "lan0", 12222, 30, &LeaseNow::wall_only(100.0)).unwrap();
+        let task = build_flow_redirect_task(
+            "cm",
+            &flow("10.0.0.93"),
+            "lan0",
+            12222,
+            30,
+            &LeaseNow::wall_only(100.0),
+        )
+        .unwrap();
         prepare_release_task(&path, &task).unwrap();
         activate_release_task(&path, &task.task_id, 100.5).unwrap();
-        let shared = rule(None, json!([{"mangle": {"key": {"ct": {"key": "mark"}}, "value": 1}}]));
-        let runner = FakeRunner::new(vec![ok_json(json!({"nftables": []})), ok_json(json!({"nftables": [shared]}))]);
-        let outcomes = process_due_releases_with_runner(&path, &LeaseNow::wall_only(131.0), &runner).unwrap();
+        let shared = rule(
+            None,
+            json!([{"mangle": {"key": {"ct": {"key": "mark"}}, "value": 1}}]),
+        );
+        let runner = FakeRunner::new(vec![
+            ok_json(json!({"nftables": []})),
+            ok_json(json!({"nftables": [shared]})),
+        ]);
+        let outcomes =
+            process_due_releases_with_runner(&path, &LeaseNow::wall_only(131.0), &runner).unwrap();
         assert_eq!(outcomes[0].status, "retry_pending");
-        assert!(outcomes[0].postcondition["existing_connections"].as_str().unwrap().starts_with("ct_mark_shared:"));
-        assert!(allowed_release_command(&strings(&["nft", "-j", "list", "ruleset"])));
+        assert!(outcomes[0].postcondition["existing_connections"]
+            .as_str()
+            .unwrap()
+            .starts_with("ct_mark_shared:"));
+        assert!(allowed_release_command(&strings(&[
+            "nft", "-j", "list", "ruleset"
+        ])));
     }
 }

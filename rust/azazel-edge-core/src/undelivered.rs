@@ -91,7 +91,11 @@ impl Accounts {
     }
 
     pub(crate) fn finish(&self) {
-        let _ = self.pending.fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| Some(n.saturating_sub(1)));
+        let _ = self
+            .pending
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+                Some(n.saturating_sub(1))
+            });
     }
 
     pub(crate) fn pending(&self) -> u64 {
@@ -119,7 +123,12 @@ impl Accounts {
     /// Hand one line to the writer `tx` (or count it lost). Returns false
     /// when there is no writer. `mid` is a test hook between counting a lost
     /// line and finishing it.
-    pub(crate) fn record_into(&self, tx: Option<&SyncSender<Msg>>, line: &str, mid: Option<fn()>) -> bool {
+    pub(crate) fn record_into(
+        &self,
+        tx: Option<&SyncSender<Msg>>,
+        line: &str,
+        mid: Option<fn()>,
+    ) -> bool {
         let _guard = self.handoff.lock().unwrap_or_else(|e| e.into_inner());
         if self.closed() {
             return true;
@@ -280,13 +289,19 @@ pub fn default_path(ledger_path: &str) -> PathBuf {
 }
 
 pub fn state_path(spool: &Path) -> PathBuf {
-    let name = spool.file_name().and_then(|n| n.to_str()).unwrap_or(SPOOL_FILE);
+    let name = spool
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or(SPOOL_FILE);
     let stem = name.strip_suffix(".jsonl").unwrap_or(name);
     spool.with_file_name(format!("{stem}.state.json"))
 }
 
 fn now_epoch() -> f64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs_f64())
+        .unwrap_or(0.0)
 }
 
 /// The state at start. A run that did not end cleanly is counted, and the
@@ -314,7 +329,9 @@ fn load_state(path: &Path, now: f64) -> SpoolState {
                 state.unclean_unconfirmed_total += state.pending_at_last_write;
                 let from = state
                     .pending_since_at_last_write
-                    .map_or(state.last_write_epoch, |since| since.min(state.last_write_epoch));
+                    .map_or(state.last_write_epoch, |since| {
+                        since.min(state.last_write_epoch)
+                    });
                 state.last_unclean_gap = Some((from, now));
             }
             state.pending_at_last_write = 0;
@@ -327,8 +344,16 @@ fn load_state(path: &Path, now: f64) -> SpoolState {
 
 fn write_state(path: &Path, state: &SpoolState) -> std::io::Result<()> {
     let tmp = path.with_extension("json.tmp");
-    let mut file = OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp)?;
-    file.write_all(&serde_json::to_vec(state).map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?)?;
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(&tmp)?;
+    file.write_all(
+        &serde_json::to_vec(state)
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?,
+    )?;
     file.sync_all()?;
     fs::rename(&tmp, path)?;
     if let Some(dir) = path.parent() {
@@ -379,10 +404,17 @@ fn repair_tail(path: &Path) -> std::io::Result<bool> {
 fn open_segment(path: &Path) -> std::io::Result<File> {
     if let Ok(meta) = fs::symlink_metadata(path) {
         if meta.file_type().is_symlink() {
-            return Err(std::io::Error::new(std::io::ErrorKind::Other, "spool path is a symlink"));
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::Other,
+                "spool path is a symlink",
+            ));
         }
     }
-    OpenOptions::new().create(true).append(true).mode(0o600).open(path)
+    OpenOptions::new()
+        .create(true)
+        .append(true)
+        .mode(0o600)
+        .open(path)
 }
 
 /// The writer's file handling, apart from the thread so its failure paths
@@ -410,10 +442,24 @@ impl Writer {
         Self::with_repair(path, cap, state, repair_tail)
     }
 
-    pub(crate) fn with_repair(path: PathBuf, cap: u64, state: SpoolState, repair: fn(&Path) -> std::io::Result<bool>) -> Self {
+    pub(crate) fn with_repair(
+        path: PathBuf,
+        cap: u64,
+        state: SpoolState,
+        repair: fn(&Path) -> std::io::Result<bool>,
+    ) -> Self {
         let file = open_segment(&path).ok();
         let failed = file.is_none();
-        let mut writer = Writer { path, cap, file, state, failed, done: finish, tail_ok: false, repair };
+        let mut writer = Writer {
+            path,
+            cap,
+            file,
+            state,
+            failed,
+            done: finish,
+            tail_ok: false,
+            repair,
+        };
         // A partial line left by an earlier run (crash mid-write) is cut
         // before anything is appended.
         writer.check_tail();
@@ -637,7 +683,10 @@ pub fn record(line: &str) {
         let lost = UNAVAILABLE_LOST.fetch_add(1, Ordering::Relaxed) + 1;
         let mut last = UNAVAILABLE_NOTICE.lock().unwrap_or_else(|e| e.into_inner());
         if last.map_or(true, |at| at.elapsed() >= UNAVAILABLE_NOTICE_EVERY) {
-            eprintln!("undelivered spool unavailable: {} undelivered decision(s) not kept since start", lost);
+            eprintln!(
+                "undelivered spool unavailable: {} undelivered decision(s) not kept since start",
+                lost
+            );
             *last = Some(Instant::now());
         }
     }
@@ -652,7 +701,10 @@ pub fn stop(wait: Duration) -> bool {
     let Some(tx) = SPOOL.get() else {
         let lost = UNAVAILABLE_LOST.load(Ordering::Relaxed);
         if lost > 0 {
-            eprintln!("undelivered spool unavailable: {} undelivered decision(s) not kept", lost);
+            eprintln!(
+                "undelivered spool unavailable: {} undelivered decision(s) not kept",
+                lost
+            );
         }
         return false;
     };
@@ -669,7 +721,8 @@ pub fn stop(wait: Duration) -> bool {
             Err(_) => return false,
         }
     }
-    done.recv_timeout(deadline.saturating_duration_since(Instant::now())).unwrap_or(false)
+    done.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+        .unwrap_or(false)
 }
 
 #[cfg(test)]
@@ -711,14 +764,20 @@ mod tests {
         assert_eq!(load_state(&path, 99.0).unclean_stops, 0);
         fs::write(&path, "garbage").unwrap();
         assert_eq!(load_state(&path, 5.0), SpoolState::new(5.0));
-        assert_eq!(default_path("/var/lib/azazel/edge-core/release-ledger.json"), PathBuf::from("/var/lib/azazel/edge-core/undelivered-decisions.jsonl"));
+        assert_eq!(
+            default_path("/var/lib/azazel/edge-core/release-ledger.json"),
+            PathBuf::from("/var/lib/azazel/edge-core/undelivered-decisions.jsonl")
+        );
         let _ = fs::remove_dir_all(&d);
     }
 
     fn segment_sizes(path: &Path) -> u64 {
         let mut rotated = path.as_os_str().to_owned();
         rotated.push(".1");
-        fs::metadata(path).map(|m| m.len()).unwrap_or(0) + fs::metadata(PathBuf::from(rotated)).map(|m| m.len()).unwrap_or(0)
+        fs::metadata(path).map(|m| m.len()).unwrap_or(0)
+            + fs::metadata(PathBuf::from(rotated))
+                .map(|m| m.len())
+                .unwrap_or(0)
     }
 
     /// Re521c-05: a rotation that cannot happen stops the writing; nothing
@@ -740,7 +799,11 @@ mod tests {
         for _ in 0..50 {
             w.write_line(&line);
         }
-        assert!(fs::metadata(&path).unwrap().len() <= 1000, "{}", fs::metadata(&path).unwrap().len());
+        assert!(
+            fs::metadata(&path).unwrap().len() <= 1000,
+            "{}",
+            fs::metadata(&path).unwrap().len()
+        );
         assert_eq!((w.state.spooled_total, w.state.lost_total), (10, 50));
         assert!(w.failed);
         // The obstacle gone: the next line rotates and is spooled.
@@ -804,13 +867,25 @@ mod tests {
         w.write_line("{\"n\":3}\n");
         // A write that fails after part of a line reached the file: the
         // part is appended by hand, then the handle refuses the write.
-        OpenOptions::new().append(true).open(&path).unwrap().write_all(b"{\"n\":4,\"cut").unwrap();
+        OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .unwrap()
+            .write_all(b"{\"n\":4,\"cut")
+            .unwrap();
         w.file = Some(OpenOptions::new().read(true).open(&path).unwrap());
         w.write_line("{\"n\":4}\n");
         assert_eq!(w.state.repaired_tails, 2, "cut after the failed write");
         w.write_line("{\"n\":5}\n");
         let text = fs::read_to_string(&path).unwrap();
-        let ns: Vec<u64> = text.lines().map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap()["n"].as_u64().unwrap()).collect();
+        let ns: Vec<u64> = text
+            .lines()
+            .map(|l| {
+                serde_json::from_str::<serde_json::Value>(l).unwrap()["n"]
+                    .as_u64()
+                    .unwrap()
+            })
+            .collect();
         assert_eq!(ns, vec![1, 3, 5]);
         assert_eq!((w.state.spooled_total, w.state.lost_total), (2, 1));
         let _ = fs::remove_dir_all(&d);
@@ -826,11 +901,22 @@ mod tests {
         w.write_line(&format!("{}\n", "a".repeat(998)));
         w.write_line(&format!("{}\n", "b".repeat(999)));
         w.write_line(&format!("{}\n", "c".repeat(1500)));
-        assert_eq!((w.state.spooled_total, w.state.oversize_total, w.state.lost_total), (2, 1, 1));
+        assert_eq!(
+            (
+                w.state.spooled_total,
+                w.state.oversize_total,
+                w.state.lost_total
+            ),
+            (2, 1, 1)
+        );
         let mut rotated = path.as_os_str().to_owned();
         rotated.push(".1");
         for p in [path.clone(), PathBuf::from(rotated)] {
-            assert!(fs::metadata(&p).map(|m| m.len()).unwrap_or(0) <= 1000, "{}", p.display());
+            assert!(
+                fs::metadata(&p).map(|m| m.len()).unwrap_or(0) <= 1000,
+                "{}",
+                p.display()
+            );
         }
         let _ = fs::remove_dir_all(&d);
     }
@@ -847,7 +933,10 @@ mod tests {
     }
 
     fn failing_repair(_: &Path) -> std::io::Result<bool> {
-        Err(std::io::Error::new(std::io::ErrorKind::Other, "injected repair failure"))
+        Err(std::io::Error::new(
+            std::io::ErrorKind::Other,
+            "injected repair failure",
+        ))
     }
 
     /// Re523-03: while the tail cannot be verified nothing is appended; the
@@ -857,16 +946,26 @@ mod tests {
         let d = dir("norepair");
         let path = d.join("spool.jsonl");
         fs::write(&path, "{\"n\":1}\n{\"n\":2,\"half").unwrap();
-        let mut w = Writer::with_repair(path.clone(), 1 << 20, SpoolState::new(0.0), failing_repair);
+        let mut w =
+            Writer::with_repair(path.clone(), 1 << 20, SpoolState::new(0.0), failing_repair);
         assert!(w.failed);
         w.write_line("{\"n\":3}\n");
         w.write_line("{\"n\":4}\n");
         assert_eq!((w.state.spooled_total, w.state.lost_total), (0, 2));
-        assert_eq!(fs::read_to_string(&path).unwrap(), "{\"n\":1}\n{\"n\":2,\"half", "appended after a bad tail");
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            "{\"n\":1}\n{\"n\":2,\"half",
+            "appended after a bad tail"
+        );
         // The same after a write that failed half-way.
         w.repair = repair_tail;
         w.write_line("{\"n\":5}\n");
-        OpenOptions::new().append(true).open(&path).unwrap().write_all(b"{\"n\":6,\"cut").unwrap();
+        OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .unwrap()
+            .write_all(b"{\"n\":6,\"cut")
+            .unwrap();
         w.repair = failing_repair;
         w.file = Some(OpenOptions::new().read(true).open(&path).unwrap());
         w.write_line("{\"n\":6}\n");
@@ -874,8 +973,15 @@ mod tests {
         // Repair works again: the tail is cut, writing resumes.
         w.repair = repair_tail;
         w.write_line("{\"n\":8}\n");
-        let ns: Vec<u64> = fs::read_to_string(&path).unwrap().lines()
-            .map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap()["n"].as_u64().unwrap()).collect();
+        let ns: Vec<u64> = fs::read_to_string(&path)
+            .unwrap()
+            .lines()
+            .map(|l| {
+                serde_json::from_str::<serde_json::Value>(l).unwrap()["n"]
+                    .as_u64()
+                    .unwrap()
+            })
+            .collect();
         assert_eq!(ns, vec![1, 5, 8]);
         assert_eq!((w.state.spooled_total, w.state.lost_total), (2, 4));
         let _ = fs::remove_dir_all(&d);
@@ -897,14 +1003,47 @@ mod tests {
             }).to_string()).unwrap();
             let s = load_state(&path, 600.0);
             assert_eq!(s.schema, STATE_SCHEMA);
-            assert_eq!((s.migrated_from.as_str(), s.v2_lost_total_at_migration), ("v2", Some(7)));
-            assert_eq!((s.first_run_epoch, s.runs, s.spooled_total, s.lost_total, s.rotated_out_total), (10.0, 4, 120, 7, 30));
-            assert_eq!((s.segment_records, s.previous_segment_records, s.sync_failures), (50, 40, 2));
+            assert_eq!(
+                (s.migrated_from.as_str(), s.v2_lost_total_at_migration),
+                ("v2", Some(7))
+            );
+            assert_eq!(
+                (
+                    s.first_run_epoch,
+                    s.runs,
+                    s.spooled_total,
+                    s.lost_total,
+                    s.rotated_out_total
+                ),
+                (10.0, 4, 120, 7, 30)
+            );
+            assert_eq!(
+                (
+                    s.segment_records,
+                    s.previous_segment_records,
+                    s.sync_failures
+                ),
+                (50, 40, 2)
+            );
             assert_eq!(s.first_undelivered_epoch, Some(20.0));
             if clean {
-                assert_eq!((s.unclean_stops, s.unclean_unconfirmed_total, s.last_unclean_gap), (1, 9, Some((100.0, 200.0))));
+                assert_eq!(
+                    (
+                        s.unclean_stops,
+                        s.unclean_unconfirmed_total,
+                        s.last_unclean_gap
+                    ),
+                    (1, 9, Some((100.0, 200.0)))
+                );
             } else {
-                assert_eq!((s.unclean_stops, s.unclean_unconfirmed_total, s.last_unclean_gap), (2, 12, Some((500.0, 600.0))));
+                assert_eq!(
+                    (
+                        s.unclean_stops,
+                        s.unclean_unconfirmed_total,
+                        s.last_unclean_gap
+                    ),
+                    (2, 12, Some((500.0, 600.0)))
+                );
             }
             // The carried-over segment counts go on: a rotation moves the
             // previous segment's 40 into rotated_out.
@@ -912,7 +1051,14 @@ mod tests {
             fs::write(&spool, "{}\n".repeat(50)).unwrap();
             let mut w = Writer::new(spool.clone(), 150, s);
             w.write_line("{}\n");
-            assert_eq!((w.state.rotated_out_total, w.state.previous_segment_records, w.state.segment_records), (70, 50, 1));
+            assert_eq!(
+                (
+                    w.state.rotated_out_total,
+                    w.state.previous_segment_records,
+                    w.state.segment_records
+                ),
+                (70, 50, 1)
+            );
         }
         let _ = fs::remove_dir_all(&d);
     }

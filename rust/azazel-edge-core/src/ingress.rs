@@ -36,8 +36,8 @@
 //! lines reach the decider and when. The limits are compile-time constants;
 //! there is no environment variable to raise or disable them.
 
+use crate::audit_chain::{sha256_hex, Sha256};
 use serde_json::{json, Value};
-use crate::audit_chain::{Sha256, sha256_hex};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
@@ -102,8 +102,13 @@ pub enum ShedClass {
     Unparseable,
 }
 
-pub const SHED_CLASSES: [ShedClass; 5] =
-    [ShedClass::Flow, ShedClass::Dns, ShedClass::Stats, ShedClass::Other, ShedClass::Unparseable];
+pub const SHED_CLASSES: [ShedClass; 5] = [
+    ShedClass::Flow,
+    ShedClass::Dns,
+    ShedClass::Stats,
+    ShedClass::Other,
+    ShedClass::Unparseable,
+];
 
 /// The highest backlog shed level: every non-alert class.
 pub const MAX_SHED_LEVEL: u8 = 4;
@@ -218,7 +223,10 @@ impl PollReport {
 
     /// The poll stopped with work left: the next one should follow at once.
     pub fn budget_exhausted(&self) -> bool {
-        matches!(self.stop, Some(PollStop::AlertBudget) | Some(PollStop::ExamineBudget) | Some(PollStop::WorkTime))
+        matches!(
+            self.stop,
+            Some(PollStop::AlertBudget) | Some(PollStop::ExamineBudget) | Some(PollStop::WorkTime)
+        )
     }
 }
 
@@ -245,71 +253,141 @@ struct Pending {
 
 impl Pending {
     fn shed_side_nonzero(&self) -> bool {
-        self.shed.iter().sum::<u64>() > 0 || self.oversized > 0 || self.truncation_resets > 0 || self.file_replacements > 0
+        self.shed.iter().sum::<u64>() > 0
+            || self.oversized > 0
+            || self.truncation_resets > 0
+            || self.file_replacements > 0
     }
 }
 
 /// Actual complete raw line, borrowed only for the existing callback.
 #[derive(Clone, Copy)]
 pub struct IngressSpan<'a> {
-    pub device:u64, pub inode:u64, pub start_offset:u64, pub end_offset:u64,
-    pub raw:&'a [u8],
+    pub device: u64,
+    pub inode: u64,
+    pub start_offset: u64,
+    pub end_offset: u64,
+    pub raw: &'a [u8],
 }
 #[derive(Debug, Clone, Default)]
 struct FiniteCounts {
-    polls:u64, examined:u64, admitted:u64, alerts_admitted:u64, shed:[u64;5],
-    shed_rate:u64, shed_backlog:u64, oversized_started:u64, oversized_possible_alerts:u64,
-    file_replacements:u64, truncation_resets:u64, unread_bytes_lost_observed:u64,
-    normalized_decisions:u64,
+    polls: u64,
+    examined: u64,
+    admitted: u64,
+    alerts_admitted: u64,
+    shed: [u64; 5],
+    shed_rate: u64,
+    shed_backlog: u64,
+    oversized_started: u64,
+    oversized_possible_alerts: u64,
+    file_replacements: u64,
+    truncation_resets: u64,
+    unread_bytes_lost_observed: u64,
+    normalized_decisions: u64,
 }
-const FINITE_MAX:u64=(1u64<<63)-1;
-fn finite_add(target:&mut u64, n:u64)->Result<(),()> {
-    *target=target.checked_add(n).filter(|v| *v<=FINITE_MAX).ok_or(())?; Ok(())
+const FINITE_MAX: u64 = (1u64 << 63) - 1;
+fn finite_add(target: &mut u64, n: u64) -> Result<(), ()> {
+    *target = target
+        .checked_add(n)
+        .filter(|v| *v <= FINITE_MAX)
+        .ok_or(())?;
+    Ok(())
 }
 #[derive(Debug)]
 struct FiniteIngress {
-    range_ref:String, identity:Option<(u64,u64)>, start:u64, bytes:u64,
-    hash:Sha256, reason:Option<&'static str>, counts:Option<FiniteCounts>,
-    tail:Option<Value>, last_stop:Option<PollStop>,
+    range_ref: String,
+    identity: Option<(u64, u64)>,
+    start: u64,
+    bytes: u64,
+    hash: Sha256,
+    reason: Option<&'static str>,
+    counts: Option<FiniteCounts>,
+    tail: Option<Value>,
+    last_stop: Option<PollStop>,
 }
 impl FiniteIngress {
-    fn invalidate(&mut self, reason:&'static str) { if self.reason.is_none() { self.reason=Some(reason); } }
-    fn arithmetic_fault(&mut self, reason:&'static str) { self.invalidate(reason); self.counts=None; }
-    fn consume(&mut self, raw:&[u8]) {
-        if finite_add(&mut self.bytes,raw.len() as u64).is_err() { self.invalidate("hash_overflow"); return; }
-        if self.hash.update(raw).is_err() { self.invalidate("hash_overflow"); }
+    fn invalidate(&mut self, reason: &'static str) {
+        if self.reason.is_none() {
+            self.reason = Some(reason);
+        }
     }
-    fn reset(&mut self,replaced:bool,lost:u64) {
-        self.invalidate(if replaced {"identity_changed"} else {"truncation_observed"});
-        if let Some(c)=self.counts.as_mut() {
-            let target=if replaced {&mut c.file_replacements} else {&mut c.truncation_resets};
-            if finite_add(target,1).and_then(|_|finite_add(&mut c.unread_bytes_lost_observed,lost)).is_err() {
+    fn arithmetic_fault(&mut self, reason: &'static str) {
+        self.invalidate(reason);
+        self.counts = None;
+    }
+    fn consume(&mut self, raw: &[u8]) {
+        if finite_add(&mut self.bytes, raw.len() as u64).is_err() {
+            self.invalidate("hash_overflow");
+            return;
+        }
+        if self.hash.update(raw).is_err() {
+            self.invalidate("hash_overflow");
+        }
+    }
+    fn reset(&mut self, replaced: bool, lost: u64) {
+        self.invalidate(if replaced {
+            "identity_changed"
+        } else {
+            "truncation_observed"
+        });
+        if let Some(c) = self.counts.as_mut() {
+            let target = if replaced {
+                &mut c.file_replacements
+            } else {
+                &mut c.truncation_resets
+            };
+            if finite_add(target, 1)
+                .and_then(|_| finite_add(&mut c.unread_bytes_lost_observed, lost))
+                .is_err()
+            {
                 self.arithmetic_fault("counter_overflow");
             }
         }
     }
-    fn fold(&mut self,r:&PollReport, normalized:u64, possible:u64) {
-        self.last_stop=r.stop;
-        if r.stop==Some(PollStop::NoFile) {self.invalidate("io_error");}
-        let Some(mut c)=self.counts.clone() else {return;};
-        let result=(||->Result<(),()> {
-            finite_add(&mut c.polls,1)?; finite_add(&mut c.examined,r.examined)?;
-            finite_add(&mut c.admitted,r.admitted)?; finite_add(&mut c.alerts_admitted,r.alerts_admitted)?;
-            finite_add(&mut c.shed_rate,r.shed_rate)?; finite_add(&mut c.shed_backlog,r.shed_backlog)?;
-            finite_add(&mut c.oversized_started,r.oversized)?; finite_add(&mut c.oversized_possible_alerts,possible)?;
-            finite_add(&mut c.normalized_decisions,normalized)?;
-            for (to,from) in c.shed.iter_mut().zip(r.shed) {finite_add(to,from)?;}
+    fn fold(&mut self, r: &PollReport, normalized: u64, possible: u64) {
+        self.last_stop = r.stop;
+        if r.stop == Some(PollStop::NoFile) {
+            self.invalidate("io_error");
+        }
+        let Some(mut c) = self.counts.clone() else {
+            return;
+        };
+        let result = (|| -> Result<(), ()> {
+            finite_add(&mut c.polls, 1)?;
+            finite_add(&mut c.examined, r.examined)?;
+            finite_add(&mut c.admitted, r.admitted)?;
+            finite_add(&mut c.alerts_admitted, r.alerts_admitted)?;
+            finite_add(&mut c.shed_rate, r.shed_rate)?;
+            finite_add(&mut c.shed_backlog, r.shed_backlog)?;
+            finite_add(&mut c.oversized_started, r.oversized)?;
+            finite_add(&mut c.oversized_possible_alerts, possible)?;
+            finite_add(&mut c.normalized_decisions, normalized)?;
+            for (to, from) in c.shed.iter_mut().zip(r.shed) {
+                finite_add(to, from)?;
+            }
             Ok(())
         })();
-        if result.is_err() {self.arithmetic_fault("counter_overflow"); return;}
-        let shed=c.shed.iter().try_fold(0u64,|a,n|a.checked_add(*n));
-        if shed.and_then(|n| c.examined.checked_sub(c.admitted)?.checked_sub(n)?.checked_sub(c.oversized_started)).is_none()
-            || c.admitted.checked_sub(c.normalized_decisions).is_none() {
-            self.arithmetic_fault("invariant_failure");return;
+        if result.is_err() {
+            self.arithmetic_fault("counter_overflow");
+            return;
         }
-        self.counts=Some(c);
+        let shed = c.shed.iter().try_fold(0u64, |a, n| a.checked_add(*n));
+        if shed
+            .and_then(|n| {
+                c.examined
+                    .checked_sub(c.admitted)?
+                    .checked_sub(n)?
+                    .checked_sub(c.oversized_started)
+            })
+            .is_none()
+            || c.admitted.checked_sub(c.normalized_decisions).is_none()
+        {
+            self.arithmetic_fault("invariant_failure");
+            return;
+        }
+        self.counts = Some(c);
     }
-    fn snapshot(&self,end:u64,len:u64,skipping:bool)->Value {
+    fn snapshot(&self, end: u64, len: u64, skipping: bool) -> Value {
         let counts=self.counts.as_ref().map(|c| {
             let shed:u64=c.shed.iter().sum();
             json!({"polls":c.polls,"examined":c.examined,"admitted":c.admitted,"alerts_admitted":c.alerts_admitted,
@@ -350,8 +428,8 @@ pub struct IngressReader {
     cumulative_resets: u64,
     /// The last interval was written at shutdown; nothing more is emitted.
     shutdown_flushed: bool,
-    finite:Option<FiniteIngress>,
-    cost:Option<crate::load_cost::Meter>,
+    finite: Option<FiniteIngress>,
+    cost: Option<crate::load_cost::Meter>,
 }
 
 const ALERT_MARKER: &[u8] = b"\"event_type\":\"alert\"";
@@ -379,8 +457,8 @@ impl IngressReader {
             cumulative_alert_backlog_polls: 0,
             cumulative_resets: 0,
             shutdown_flushed: false,
-            finite:None,
-            cost:None,
+            finite: None,
+            cost: None,
         }
     }
 
@@ -390,22 +468,56 @@ impl IngressReader {
         self.skipping = partial;
     }
 
-    pub fn enable_finite(&mut self, session:&str, metadata:Option<&fs::Metadata>) {
-        let identity=metadata.map(|m|(m.dev(),m.ino()));
-        self.finite=Some(FiniteIngress {range_ref:session.to_string(),identity,start:self.offset,bytes:0,
-            hash:Sha256::new(),reason:if metadata.is_some() {None} else {Some("initial_metadata_unavailable")},
-            counts:Some(FiniteCounts::default()),tail:None,last_stop:None});
+    pub fn enable_finite(&mut self, session: &str, metadata: Option<&fs::Metadata>) {
+        let identity = metadata.map(|m| (m.dev(), m.ino()));
+        self.finite = Some(FiniteIngress {
+            range_ref: session.to_string(),
+            identity,
+            start: self.offset,
+            bytes: 0,
+            hash: Sha256::new(),
+            reason: if metadata.is_some() {
+                None
+            } else {
+                Some("initial_metadata_unavailable")
+            },
+            counts: Some(FiniteCounts::default()),
+            tail: None,
+            last_stop: None,
+        });
     }
-    pub fn finite_snapshot(&self)->Option<Value> { self.finite.as_ref().map(|f|f.snapshot(self.offset,self.last_len,self.skipping)) }
-    pub fn enable_cost(&mut self) {self.cost=Some(crate::load_cost::Meter::new());}
-    pub fn cost_snapshot(&self)->Option<Value> {self.cost.as_ref().map(|m|m.snapshot())}
-    fn cost_begin(&mut self)->Option<crate::load_cost::Stamp> {self.cost.as_mut().and_then(|m|m.begin())}
-    fn cost_end(&mut self,phase:usize,stamp:Option<crate::load_cost::Stamp>) {if let Some(m)=self.cost.as_mut(){m.end(phase,stamp);}}
-    fn committed(&mut self,raw:&[u8]) {
-        let start=self.cost_begin();if let Some(f)=self.finite.as_mut() {f.consume(raw);}self.cost_end(1,start);
+    pub fn finite_snapshot(&self) -> Option<Value> {
+        self.finite
+            .as_ref()
+            .map(|f| f.snapshot(self.offset, self.last_len, self.skipping))
+    }
+    pub fn enable_cost(&mut self) {
+        self.cost = Some(crate::load_cost::Meter::new());
+    }
+    pub fn cost_snapshot(&self) -> Option<Value> {
+        self.cost.as_ref().map(|m| m.snapshot())
+    }
+    fn cost_begin(&mut self) -> Option<crate::load_cost::Stamp> {
+        self.cost.as_mut().and_then(|m| m.begin())
+    }
+    fn cost_end(&mut self, phase: usize, stamp: Option<crate::load_cost::Stamp>) {
+        if let Some(m) = self.cost.as_mut() {
+            m.end(phase, stamp);
+        }
+    }
+    fn committed(&mut self, raw: &[u8]) {
+        let start = self.cost_begin();
+        if let Some(f) = self.finite.as_mut() {
+            f.consume(raw);
+        }
+        self.cost_end(1, start);
     }
     // Finite polls count every attempted call; legacy Pending still counts only its original completed polls.
-    fn finite_io_error(&mut self,report:&PollReport) {if let Some(f)=self.finite.as_mut() {f.fold(report,0,0);}}
+    fn finite_io_error(&mut self, report: &PollReport) {
+        if let Some(f) = self.finite.as_mut() {
+            f.fold(report, 0, 0);
+        }
+    }
 
     fn refill(&mut self, now: Instant) {
         let cap = self.limits.non_alert_burst as f64;
@@ -425,7 +537,9 @@ impl IngressReader {
         } else {
             self.pending.truncation_resets += 1;
         }
-        if let Some(f)=self.finite.as_mut() {f.reset(replaced,self.last_len.saturating_sub(self.offset));}
+        if let Some(f) = self.finite.as_mut() {
+            f.reset(replaced, self.last_len.saturating_sub(self.offset));
+        }
         self.cumulative_resets += 1;
         self.pending.unread_bytes_lost += self.last_len.saturating_sub(self.offset);
         self.offset = 0;
@@ -443,19 +557,35 @@ impl IngressReader {
 
     /// Read at most one poll's worth of the EVE file at `path`, handing each
     /// admitted, parseable line to `decide`. Returns what was done.
-    pub fn poll<F: FnMut(&Value)>(&mut self,path:&Path,now:Instant,mut decide:F)->PollReport {
-        self.poll_with_span(path,now,|value,_|{decide(value);false})
+    pub fn poll<F: FnMut(&Value)>(
+        &mut self,
+        path: &Path,
+        now: Instant,
+        mut decide: F,
+    ) -> PollReport {
+        self.poll_with_span(path, now, |value, _| {
+            decide(value);
+            false
+        })
     }
-    pub fn poll_with_span<F: FnMut(&Value,IngressSpan<'_>)->bool>(&mut self,path:&Path,now:Instant,mut decide:F)->PollReport {
+    pub fn poll_with_span<F: FnMut(&Value, IngressSpan<'_>) -> bool>(
+        &mut self,
+        path: &Path,
+        now: Instant,
+        mut decide: F,
+    ) -> PollReport {
         let started = Instant::now();
-        let cost_start=self.cost_begin();
+        let cost_start = self.cost_begin();
         let mut report = PollReport::default();
-        let mut normalized=0u64;
-        let mut possible=0u64;
-        if let Some(f)=self.finite.as_mut() {f.tail=None;}
+        let mut normalized = 0u64;
+        let mut possible = 0u64;
+        if let Some(f) = self.finite.as_mut() {
+            f.tail = None;
+        }
         self.refill(now);
         let opened = if self.bound_source {
-            OpenOptions::new().read(true)
+            OpenOptions::new()
+                .read(true)
                 .custom_flags(crate::release::O_NOFOLLOW | 0o4000)
                 .open(path)
         } else {
@@ -466,7 +596,7 @@ impl IngressReader {
             Err(_) => {
                 report.stop = Some(PollStop::NoFile);
                 self.finite_io_error(&report);
-                self.cost_end(0,cost_start);
+                self.cost_end(0, cost_start);
                 return report;
             }
         };
@@ -475,22 +605,27 @@ impl IngressReader {
             Err(_) => {
                 report.stop = Some(PollStop::NoFile);
                 self.finite_io_error(&report);
-                self.cost_end(0,cost_start);
+                self.cost_end(0, cost_start);
                 return report;
             }
         };
         let len = meta.len();
         let id = (meta.dev(), meta.ino());
         if self.bound_source
-            && (self.inode != Some(id) || len < self.last_len || !meta.is_file() || meta.nlink() != 1)
+            && (self.inode != Some(id)
+                || len < self.last_len
+                || !meta.is_file()
+                || meta.nlink() != 1)
         {
             report.stop = Some(PollStop::NoFile);
             self.cost_end(0, cost_start);
             return report;
         }
         // Measurement provenance cannot initialize or change the legacy reader's rotation state.
-        if let Some(f)=self.finite.as_mut() {
-            if f.identity.is_some_and(|initial|initial!=id) {f.invalidate("identity_changed");}
+        if let Some(f) = self.finite.as_mut() {
+            if f.identity.is_some_and(|initial| initial != id) {
+                f.invalidate("identity_changed");
+            }
         }
         match self.inode {
             Some(old) if old != id => self.restart(true),
@@ -508,7 +643,7 @@ impl IngressReader {
         if reader.seek(SeekFrom::Start(self.offset)).is_err() {
             report.stop = Some(PollStop::NoFile);
             self.finite_io_error(&report);
-            self.cost_end(0,cost_start);
+            self.cost_end(0, cost_start);
             return report;
         }
 
@@ -524,7 +659,9 @@ impl IngressReader {
             if report.alerts_admitted >= self.limits.alerts_per_poll {
                 break PollStop::AlertBudget;
             }
-            if (report.examined > 0 || skipped_bytes > 0) && started.elapsed() >= self.limits.poll_work_limit {
+            if (report.examined > 0 || skipped_bytes > 0)
+                && started.elapsed() >= self.limits.poll_work_limit
+            {
                 break PollStop::WorkTime;
             }
             if self.skipping {
@@ -538,7 +675,9 @@ impl IngressReader {
                     },
                     Err(_) => break PollStop::NoFile,
                 };
-                if let Ok(bytes)=reader.fill_buf() {self.committed(&bytes[..used]);}
+                if let Ok(bytes) = reader.fill_buf() {
+                    self.committed(&bytes[..used]);
+                }
                 reader.consume(used);
                 self.offset += used as u64;
                 skipped_bytes += used as u64;
@@ -558,7 +697,11 @@ impl IngressReader {
             if buf.last() != Some(&b'\n') {
                 if (n as u64) <= max_line {
                     // Observation only: a repeated partial read is never consumed twice.
-                    if let Some(f)=self.finite.as_mut() {f.tail=Some(json!({"start_offset":self.offset,"observed_bytes":n,"raw_sha256":sha256_hex(&buf)}));}
+                    if let Some(f) = self.finite.as_mut() {
+                        f.tail = Some(
+                            json!({"start_offset":self.offset,"observed_bytes":n,"raw_sha256":sha256_hex(&buf)}),
+                        );
+                    }
                     break PollStop::PartialLine;
                 }
                 // Longer than any line we read: skip it, count it.
@@ -569,11 +712,11 @@ impl IngressReader {
                 report.oversized += 1;
                 if contains(&buf, ALERT_MARKER) {
                     self.pending.oversized_possible_alerts += 1;
-                    possible+=1;
+                    possible += 1;
                 }
                 continue;
             }
-            let start_offset=self.offset;
+            let start_offset = self.offset;
             self.committed(&buf);
             self.offset += n as u64;
             let text = String::from_utf8_lossy(&buf);
@@ -588,9 +731,21 @@ impl IngressReader {
                     report.admitted += 1;
                     report.alerts_admitted += 1;
                     if let Some(v) = parsed.as_ref() {
-                        let stamp=self.cost_begin();
-                        let made=decide(v,IngressSpan {device:id.0,inode:id.1,start_offset,end_offset:self.offset,raw:&buf});
-                        self.cost_end(2,stamp);if made {normalized+=1;}
+                        let stamp = self.cost_begin();
+                        let made = decide(
+                            v,
+                            IngressSpan {
+                                device: id.0,
+                                inode: id.1,
+                                start_offset,
+                                end_offset: self.offset,
+                                raw: &buf,
+                            },
+                        );
+                        self.cost_end(2, stamp);
+                        if made {
+                            normalized += 1;
+                        }
                     }
                 }
                 Some(class) => {
@@ -600,9 +755,21 @@ impl IngressReader {
                         self.tokens -= 1.0;
                         report.admitted += 1;
                         if let Some(v) = parsed.as_ref() {
-                            let stamp=self.cost_begin();
-                        let made=decide(v,IngressSpan {device:id.0,inode:id.1,start_offset,end_offset:self.offset,raw:&buf});
-                        self.cost_end(2,stamp);if made {normalized+=1;}
+                            let stamp = self.cost_begin();
+                            let made = decide(
+                                v,
+                                IngressSpan {
+                                    device: id.0,
+                                    inode: id.1,
+                                    start_offset,
+                                    end_offset: self.offset,
+                                    raw: &buf,
+                                },
+                            );
+                            self.cost_end(2, stamp);
+                            if made {
+                                normalized += 1;
+                            }
                         }
                     } else {
                         self.shed(&mut report, class, false);
@@ -613,7 +780,9 @@ impl IngressReader {
         report.stop = Some(stop);
         report.backlog_after = len.saturating_sub(self.offset);
 
-        if let Some(f)=self.finite.as_mut() {f.fold(&report,normalized,possible);}
+        if let Some(f) = self.finite.as_mut() {
+            f.fold(&report, normalized, possible);
+        }
         let p = &mut self.pending;
         p.polls += 1;
         p.admitted += report.admitted;
@@ -635,7 +804,7 @@ impl IngressReader {
             p.alert_backlog_alerts_admitted += report.alerts_admitted;
             self.cumulative_alert_backlog_polls += 1;
         }
-        self.cost_end(0,cost_start);
+        self.cost_end(0, cost_start);
         report
     }
 
@@ -687,12 +856,19 @@ impl IngressReader {
     }
 
     fn summaries(&mut self, now: Instant, now_epoch: f64, at_shutdown: bool) -> Vec<Value> {
-        let interval_end = if at_shutdown { "shutdown" } else { "audit_interval" };
+        let interval_end = if at_shutdown {
+            "shutdown"
+        } else {
+            "audit_interval"
+        };
         let mut out = Vec::new();
         // Periodic reporting remains shed-driven. At shutdown, also account
         // for actual examined/admitted work in an otherwise quiet final tail.
-        let final_accounting = at_shutdown && (self.pending.examined > 0 || self.pending.admitted > 0);
-        if (self.pending.shed_side_nonzero() || final_accounting) && (at_shutdown || self.interval_elapsed(self.last_shed_emit, now)) {
+        let final_accounting =
+            at_shutdown && (self.pending.examined > 0 || self.pending.admitted > 0);
+        if (self.pending.shed_side_nonzero() || final_accounting)
+            && (at_shutdown || self.interval_elapsed(self.last_shed_emit, now))
+        {
             let mut by_type = serde_json::Map::new();
             let mut cumulative = serde_json::Map::new();
             for c in SHED_CLASSES {
@@ -740,7 +916,9 @@ impl IngressReader {
             self.pending.alert_backlog_max = keep.1;
             self.pending.alert_backlog_alerts_admitted = keep.2;
         }
-        if self.pending.alert_backlog_polls > 0 && (at_shutdown || self.interval_elapsed(self.last_alert_emit, now)) {
+        if self.pending.alert_backlog_polls > 0
+            && (at_shutdown || self.interval_elapsed(self.last_alert_emit, now))
+        {
             let p = &self.pending;
             out.push(json!({
                 "source": INGRESS_SOURCE,
@@ -786,7 +964,12 @@ impl IngressReader {
 const O_NOFOLLOW: i32 = 0o100000;
 #[cfg(all(
     target_os = "linux",
-    any(target_arch = "x86_64", target_arch = "x86", target_arch = "riscv64", target_arch = "loongarch64")
+    any(
+        target_arch = "x86_64",
+        target_arch = "x86",
+        target_arch = "riscv64",
+        target_arch = "loongarch64"
+    )
 ))]
 const O_NOFOLLOW: i32 = 0o400000;
 #[cfg(all(
@@ -830,7 +1013,10 @@ pub fn append_audit_record(path: &Path, record: &Value, cap_bytes: u64) -> io::R
     }
     if let Ok(meta) = fs::symlink_metadata(path) {
         if meta.file_type().is_symlink() {
-            return Err(io::Error::new(io::ErrorKind::Other, "ingress audit path is a symlink"));
+            return Err(io::Error::new(
+                io::ErrorKind::Other,
+                "ingress audit path is a symlink",
+            ));
         }
         if meta.len() >= cap_bytes {
             let mut rotated = path.as_os_str().to_owned();
@@ -839,7 +1025,8 @@ pub fn append_audit_record(path: &Path, record: &Value, cap_bytes: u64) -> io::R
         }
     }
     let mut file = open_audit_file(path)?;
-    let mut line = serde_json::to_vec(record).map_err(|e| io::Error::new(io::ErrorKind::Other, e))?;
+    let mut line =
+        serde_json::to_vec(record).map_err(|e| io::Error::new(io::ErrorKind::Other, e))?;
     line.push(b'\n');
     file.write_all(&line)?;
     file.sync_data()
@@ -855,7 +1042,12 @@ mod tests {
 
     fn temp_path(tag: &str) -> PathBuf {
         let n = SEQ.fetch_add(1, Ordering::Relaxed);
-        std::env::temp_dir().join(format!("azazel-ingress-{}-{}-{}.json", tag, std::process::id(), n))
+        std::env::temp_dir().join(format!(
+            "azazel-ingress-{}-{}-{}.json",
+            tag,
+            std::process::id(),
+            n
+        ))
     }
 
     fn line(event_type: &str, n: u64) -> String {
@@ -870,7 +1062,11 @@ mod tests {
     }
 
     fn write_bytes(path: &Path, bytes: &[u8]) {
-        let mut f = fs::OpenOptions::new().create(true).append(true).open(path).unwrap();
+        let mut f = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .unwrap();
         f.write_all(bytes).unwrap();
     }
 
@@ -895,7 +1091,10 @@ mod tests {
     }
 
     fn sig(v: &Value) -> u64 {
-        v["alert"]["signature_id"].as_u64().or_else(|| v["n"].as_u64()).unwrap()
+        v["alert"]["signature_id"]
+            .as_u64()
+            .or_else(|| v["n"].as_u64())
+            .unwrap()
     }
 
     fn alerts_seen(path: &Path, r: &mut IngressReader, polls: u64) -> Vec<u64> {
@@ -922,14 +1121,27 @@ mod tests {
         write_bytes(&path, b"\"}\n");
         write_lines(&path, &[line("alert", 2)]);
         assert_eq!(alerts_seen(&path, &mut reader, 1), [2]);
-        fs::OpenOptions::new().write(true).open(&path).unwrap().set_len(0).unwrap();
-        assert_eq!(reader.poll(&path, Instant::now(), |_| panic!("truncated"))
-                   .stop, Some(PollStop::NoFile));
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_len(0)
+            .unwrap();
+        assert_eq!(
+            reader
+                .poll(&path, Instant::now(), |_| panic!("truncated"))
+                .stop,
+            Some(PollStop::NoFile)
+        );
         let previous = path.with_extension("retained");
         fs::rename(&path, &previous).unwrap();
         write_lines(&path, &[line("alert", 3)]);
-        assert_eq!(reader.poll(&path, Instant::now(), |_| panic!("replaced"))
-                   .stop, Some(PollStop::NoFile));
+        assert_eq!(
+            reader
+                .poll(&path, Instant::now(), |_| panic!("replaced"))
+                .stop,
+            Some(PollStop::NoFile)
+        );
         fs::remove_file(previous).unwrap();
         fs::remove_file(path).unwrap();
     }
@@ -937,14 +1149,29 @@ mod tests {
     #[test]
     fn a_poll_decides_at_most_alerts_per_poll_and_the_rest_follow() {
         let path = temp_path("alertcap");
-        write_lines(&path, &(0..250).map(|n| line("alert", n)).collect::<Vec<_>>());
-        let mut r = IngressReader::new(0, IngressLimits { alerts_per_poll: 100, ..open_limits() });
+        write_lines(
+            &path,
+            &(0..250).map(|n| line("alert", n)).collect::<Vec<_>>(),
+        );
+        let mut r = IngressReader::new(
+            0,
+            IngressLimits {
+                alerts_per_poll: 100,
+                ..open_limits()
+            },
+        );
         let rep = r.poll(&path, Instant::now(), |_| {});
         assert_eq!(rep.alerts_admitted, 100);
         assert_eq!(rep.stop, Some(PollStop::AlertBudget));
         assert!(rep.budget_exhausted());
         assert!(rep.backlog_after > 0);
-        let mut r = IngressReader::new(0, IngressLimits { alerts_per_poll: 100, ..open_limits() });
+        let mut r = IngressReader::new(
+            0,
+            IngressLimits {
+                alerts_per_poll: 100,
+                ..open_limits()
+            },
+        );
         assert_eq!(alerts_seen(&path, &mut r, 3), (0..250).collect::<Vec<_>>());
         let _ = fs::remove_file(&path);
     }
@@ -952,8 +1179,18 @@ mod tests {
     #[test]
     fn alerts_are_not_rate_limited_by_the_non_alert_bucket() {
         let path = temp_path("alertrate");
-        write_lines(&path, &(0..500).map(|n| line("alert", n)).collect::<Vec<_>>());
-        let mut r = IngressReader::new(0, IngressLimits { non_alert_per_sec: 1, non_alert_burst: 1, ..open_limits() });
+        write_lines(
+            &path,
+            &(0..500).map(|n| line("alert", n)).collect::<Vec<_>>(),
+        );
+        let mut r = IngressReader::new(
+            0,
+            IngressLimits {
+                non_alert_per_sec: 1,
+                non_alert_burst: 1,
+                ..open_limits()
+            },
+        );
         let rep = r.poll(&path, Instant::now(), |_| {});
         assert_eq!(rep.alerts_admitted, 500);
         assert_eq!(rep.shed_total(), 0);
@@ -963,8 +1200,19 @@ mod tests {
     #[test]
     fn lines_are_read_in_order_and_once_across_polls() {
         let path = temp_path("resume");
-        write_lines(&path, &(0..250).map(|n| line(if n % 3 == 0 { "dns" } else { "alert" }, n)).collect::<Vec<_>>());
-        let mut r = IngressReader::new(0, IngressLimits { examine_per_poll: 70, ..open_limits() });
+        write_lines(
+            &path,
+            &(0..250)
+                .map(|n| line(if n % 3 == 0 { "dns" } else { "alert" }, n))
+                .collect::<Vec<_>>(),
+        );
+        let mut r = IngressReader::new(
+            0,
+            IngressLimits {
+                examine_per_poll: 70,
+                ..open_limits()
+            },
+        );
         let t0 = Instant::now();
         let mut seen = Vec::new();
         for i in 0..5 {
@@ -979,10 +1227,26 @@ mod tests {
     fn non_alerts_over_the_rate_are_shed_at_once_and_alerts_keep_flowing() {
         let path = temp_path("rate");
         // 1000 non-alerts and 1000 alerts, interleaved; bucket of 100.
-        write_lines(&path, &(0..2000).map(|n| line(if n % 2 == 0 { "http" } else { "alert" }, n)).collect::<Vec<_>>());
-        let mut r = IngressReader::new(0, IngressLimits { non_alert_per_sec: 100, non_alert_burst: 100, ..open_limits() });
+        write_lines(
+            &path,
+            &(0..2000)
+                .map(|n| line(if n % 2 == 0 { "http" } else { "alert" }, n))
+                .collect::<Vec<_>>(),
+        );
+        let mut r = IngressReader::new(
+            0,
+            IngressLimits {
+                non_alert_per_sec: 100,
+                non_alert_burst: 100,
+                ..open_limits()
+            },
+        );
         let rep = r.poll(&path, Instant::now(), |_| {});
-        assert_eq!(rep.stop, Some(PollStop::CaughtUp), "a low bucket must not stall the reader");
+        assert_eq!(
+            rep.stop,
+            Some(PollStop::CaughtUp),
+            "a low bucket must not stall the reader"
+        );
         assert_eq!(rep.alerts_admitted, 1000);
         assert_eq!(rep.admitted - rep.alerts_admitted, 100);
         assert_eq!(rep.shed[ShedClass::Other.index()], 900);
@@ -994,12 +1258,25 @@ mod tests {
     #[test]
     fn the_non_alert_rate_holds_across_polls() {
         let path = temp_path("rateholds");
-        write_lines(&path, &(0..5000).map(|n| line("http", n)).collect::<Vec<_>>());
-        let mut r = IngressReader::new(0, IngressLimits { non_alert_per_sec: 1000, non_alert_burst: 500, examine_per_poll: 500, ..open_limits() });
+        write_lines(
+            &path,
+            &(0..5000).map(|n| line("http", n)).collect::<Vec<_>>(),
+        );
+        let mut r = IngressReader::new(
+            0,
+            IngressLimits {
+                non_alert_per_sec: 1000,
+                non_alert_burst: 500,
+                examine_per_poll: 500,
+                ..open_limits()
+            },
+        );
         let t0 = Instant::now();
         let mut admitted = 0;
         for i in 0..10 {
-            admitted += r.poll(&path, t0 + Duration::from_millis(100 * i), |_| {}).admitted;
+            admitted += r
+                .poll(&path, t0 + Duration::from_millis(100 * i), |_| {})
+                .admitted;
         }
         // The burst, then 100 per 100 ms.
         assert_eq!(admitted, 500 + 9 * 100);
@@ -1013,7 +1290,14 @@ mod tests {
             lines.push(line(order[(n % order.len() as u64) as usize], n));
         }
         write_lines(&path, &lines);
-        let mut r = IngressReader::new(0, IngressLimits { non_alert_per_sec: 1, non_alert_burst: 80, ..open_limits() });
+        let mut r = IngressReader::new(
+            0,
+            IngressLimits {
+                non_alert_per_sec: 1,
+                non_alert_burst: 80,
+                ..open_limits()
+            },
+        );
         let rep = r.poll(&path, Instant::now(), |_| {});
         let _ = fs::remove_file(&path);
         rep
@@ -1040,7 +1324,14 @@ mod tests {
             body.extend_from_slice(b"{\"event_type\":\"alert\",\"alert\":{\"signature_id\":1\n");
         }
         write_bytes(&path, &body);
-        let mut r = IngressReader::new(0, IngressLimits { non_alert_per_sec: 1, non_alert_burst: 80, ..open_limits() });
+        let mut r = IngressReader::new(
+            0,
+            IngressLimits {
+                non_alert_per_sec: 1,
+                non_alert_burst: 80,
+                ..open_limits()
+            },
+        );
         let rep = r.poll(&path, Instant::now(), |_| {});
         let flow = rep.shed[ShedClass::Flow.index()];
         let bad = rep.shed[ShedClass::Unparseable.index()];
@@ -1057,7 +1348,9 @@ mod tests {
     fn invalid_utf8_does_not_wedge_the_reader() {
         let path = temp_path("utf8");
         let mut body = b"\xff\xfe not json at all\n".to_vec();
-        body.extend_from_slice(b"{\"event_type\":\"alert\",\"note\":\"\xff\",\"alert\":{\"signature_id\":7}}\n");
+        body.extend_from_slice(
+            b"{\"event_type\":\"alert\",\"note\":\"\xff\",\"alert\":{\"signature_id\":7}}\n",
+        );
         body.extend_from_slice(line("alert", 8).as_bytes());
         write_bytes(&path, &body);
         let mut r = IngressReader::new(0, open_limits());
@@ -1077,7 +1370,13 @@ mod tests {
         body.extend_from_slice(b"\"}\n");
         body.extend_from_slice(line("alert", 2).as_bytes());
         write_bytes(&path, &body);
-        let mut r = IngressReader::new(0, IngressLimits { max_line_bytes: 1000, ..open_limits() });
+        let mut r = IngressReader::new(
+            0,
+            IngressLimits {
+                max_line_bytes: 1000,
+                ..open_limits()
+            },
+        );
         let mut seen = Vec::new();
         let rep = r.poll(&path, Instant::now(), |v| seen.push(sig(v)));
         assert_eq!(seen, vec![1, 2]);
@@ -1094,10 +1393,20 @@ mod tests {
         let mut body = b"{\"event_type\":\"flow\",\"x\":\"".to_vec();
         body.extend(std::iter::repeat(b'a').take(5000));
         write_bytes(&path, &body);
-        let mut r = IngressReader::new(0, IngressLimits { max_line_bytes: 1000, ..open_limits() });
+        let mut r = IngressReader::new(
+            0,
+            IngressLimits {
+                max_line_bytes: 1000,
+                ..open_limits()
+            },
+        );
         let rep = r.poll(&path, Instant::now(), |_| {});
         assert_eq!(rep.oversized, 1);
-        assert_eq!(r.offset, body.len() as u64, "the skipped part is consumed, not buffered");
+        assert_eq!(
+            r.offset,
+            body.len() as u64,
+            "the skipped part is consumed, not buffered"
+        );
         write_bytes(&path, b"aaaa\"}\n");
         write_bytes(&path, line("alert", 3).as_bytes());
         let seen = alerts_seen(&path, &mut r, 1);
@@ -1108,7 +1417,13 @@ mod tests {
     #[test]
     fn a_line_still_being_written_is_left_for_the_next_poll() {
         let path = temp_path("partial");
-        write_lines(&path, &[line("alert", 1), "{\"event_type\":\"alert\",\"alert\":{\"signature_id\":2".to_string()]);
+        write_lines(
+            &path,
+            &[
+                line("alert", 1),
+                "{\"event_type\":\"alert\",\"alert\":{\"signature_id\":2".to_string(),
+            ],
+        );
         let mut r = IngressReader::new(0, open_limits());
         let mut seen = Vec::new();
         let rep = r.poll(&path, Instant::now(), |v| seen.push(sig(v)));
@@ -1116,7 +1431,9 @@ mod tests {
         assert!(!rep.budget_exhausted());
         assert_eq!(seen, vec![1]);
         write_lines(&path, &["}}\n".to_string()]);
-        r.poll(&path, Instant::now() + Duration::from_secs(1), |v| seen.push(sig(v)));
+        r.poll(&path, Instant::now() + Duration::from_secs(1), |v| {
+            seen.push(sig(v))
+        });
         assert_eq!(seen, vec![1, 2]);
         let _ = fs::remove_file(&path);
     }
@@ -1124,8 +1441,17 @@ mod tests {
     #[test]
     fn the_work_time_limit_stops_a_poll_after_progress() {
         let path = temp_path("worktime");
-        write_lines(&path, &(0..50).map(|n| line("alert", n)).collect::<Vec<_>>());
-        let mut r = IngressReader::new(0, IngressLimits { poll_work_limit: Duration::ZERO, ..open_limits() });
+        write_lines(
+            &path,
+            &(0..50).map(|n| line("alert", n)).collect::<Vec<_>>(),
+        );
+        let mut r = IngressReader::new(
+            0,
+            IngressLimits {
+                poll_work_limit: Duration::ZERO,
+                ..open_limits()
+            },
+        );
         let rep = r.poll(&path, Instant::now(), |_| {});
         assert_eq!(rep.examined, 1);
         assert_eq!(rep.stop, Some(PollStop::WorkTime));
@@ -1140,7 +1466,14 @@ mod tests {
         body.extend_from_slice(b"\"}\n");
         body.extend_from_slice(line("alert", 5).as_bytes());
         write_bytes(&path, &body);
-        let mut r = IngressReader::new(0, IngressLimits { max_line_bytes: 1000, poll_work_limit: Duration::ZERO, ..open_limits() });
+        let mut r = IngressReader::new(
+            0,
+            IngressLimits {
+                max_line_bytes: 1000,
+                poll_work_limit: Duration::ZERO,
+                ..open_limits()
+            },
+        );
         let t0 = Instant::now();
         let first = r.poll(&path, t0, |_| {});
         assert_eq!(first.oversized, 1);
@@ -1150,8 +1483,15 @@ mod tests {
         let second = r.poll(&path, t0 + Duration::from_secs(1), |_| {});
         assert_eq!(second.stop, Some(PollStop::WorkTime));
         assert!(second.budget_exhausted());
-        assert!(r.offset > before, "a poll inside a skip still makes progress");
-        assert!(r.offset - before <= 64 * 1024, "skipped {} bytes in one poll", r.offset - before);
+        assert!(
+            r.offset > before,
+            "a poll inside a skip still makes progress"
+        );
+        assert!(
+            r.offset - before <= 64 * 1024,
+            "skipped {} bytes in one poll",
+            r.offset - before
+        );
         // The skip still ends and the alert after it is decided.
         let mut seen = Vec::new();
         for i in 2..200 {
@@ -1185,12 +1525,30 @@ mod tests {
     fn classification_is_a_closed_set_and_only_alerts_have_no_class() {
         let v = |s: &str| serde_json::from_str::<Value>(s).unwrap();
         assert_eq!(classify(Some(&v(r#"{"event_type":"alert"}"#))), None);
-        assert_eq!(classify(Some(&v(r#"{"event_type":"flow"}"#))), Some(ShedClass::Flow));
-        assert_eq!(classify(Some(&v(r#"{"event_type":"netflow"}"#))), Some(ShedClass::Flow));
-        assert_eq!(classify(Some(&v(r#"{"event_type":"dns"}"#))), Some(ShedClass::Dns));
-        assert_eq!(classify(Some(&v(r#"{"event_type":"stats"}"#))), Some(ShedClass::Stats));
-        assert_eq!(classify(Some(&v(r#"{"event_type":"anything-new"}"#))), Some(ShedClass::Other));
-        assert_eq!(classify(Some(&v(r#"{"no_type":1}"#))), Some(ShedClass::Other));
+        assert_eq!(
+            classify(Some(&v(r#"{"event_type":"flow"}"#))),
+            Some(ShedClass::Flow)
+        );
+        assert_eq!(
+            classify(Some(&v(r#"{"event_type":"netflow"}"#))),
+            Some(ShedClass::Flow)
+        );
+        assert_eq!(
+            classify(Some(&v(r#"{"event_type":"dns"}"#))),
+            Some(ShedClass::Dns)
+        );
+        assert_eq!(
+            classify(Some(&v(r#"{"event_type":"stats"}"#))),
+            Some(ShedClass::Stats)
+        );
+        assert_eq!(
+            classify(Some(&v(r#"{"event_type":"anything-new"}"#))),
+            Some(ShedClass::Other)
+        );
+        assert_eq!(
+            classify(Some(&v(r#"{"no_type":1}"#))),
+            Some(ShedClass::Other)
+        );
         assert_eq!(classify(None), Some(ShedClass::Unparseable));
     }
 
@@ -1204,9 +1562,17 @@ mod tests {
         write_lines(&path, &mixed(500));
         let len = fs::metadata(&path).unwrap().len();
         let bound = (len - 1) / multiple;
-        let mut r = IngressReader::new(0, IngressLimits { backlog_bound_bytes: bound, ..open_limits() });
+        let mut r = IngressReader::new(
+            0,
+            IngressLimits {
+                backlog_bound_bytes: bound,
+                ..open_limits()
+            },
+        );
         let mut types = Vec::new();
-        let rep = r.poll(&path, Instant::now(), |v| types.push(v["event_type"].as_str().unwrap().to_string()));
+        let rep = r.poll(&path, Instant::now(), |v| {
+            types.push(v["event_type"].as_str().unwrap().to_string())
+        });
         let _ = fs::remove_file(&path);
         (rep, types)
     }
@@ -1273,8 +1639,18 @@ mod tests {
     #[test]
     fn shed_lines_are_bounded_by_examine() {
         let path = temp_path("examine");
-        write_lines(&path, &(0..1000).map(|n| line("flow", n)).collect::<Vec<_>>());
-        let mut r = IngressReader::new(0, IngressLimits { examine_per_poll: 300, backlog_bound_bytes: 1, ..open_limits() });
+        write_lines(
+            &path,
+            &(0..1000).map(|n| line("flow", n)).collect::<Vec<_>>(),
+        );
+        let mut r = IngressReader::new(
+            0,
+            IngressLimits {
+                examine_per_poll: 300,
+                backlog_bound_bytes: 1,
+                ..open_limits()
+            },
+        );
         let rep = r.poll(&path, Instant::now(), |_| {});
         assert_eq!(rep.examined, 300);
         assert_eq!(rep.shed[ShedClass::Flow.index()], 300);
@@ -1288,7 +1664,14 @@ mod tests {
     fn shedding_is_summarised_once_per_interval_with_counts_by_type() {
         let path = temp_path("audit");
         write_lines(&path, &mixed(2000));
-        let mut r = IngressReader::new(0, IngressLimits { examine_per_poll: 100, backlog_bound_bytes: 1, ..open_limits() });
+        let mut r = IngressReader::new(
+            0,
+            IngressLimits {
+                examine_per_poll: 100,
+                backlog_bound_bytes: 1,
+                ..open_limits()
+            },
+        );
         let t0 = Instant::now();
         let mut records = Vec::new();
         let mut shed = 0;
@@ -1305,7 +1688,12 @@ mod tests {
         assert!(at_first > 0);
         assert_eq!(first["shed_by_reason"]["backlog"], at_first);
         assert_eq!(
-            first["shed_by_type"].as_object().unwrap().keys().cloned().collect::<Vec<_>>(),
+            first["shed_by_type"]
+                .as_object()
+                .unwrap()
+                .keys()
+                .cloned()
+                .collect::<Vec<_>>(),
             vec!["dns", "flow", "other", "stats", "unparseable"]
         );
         let later = t0 + Duration::from_millis(1000);
@@ -1314,7 +1702,9 @@ mod tests {
         let second = &more[0]["ingress_shed"];
         assert_eq!(at_first + second["shed_total"].as_u64().unwrap(), shed);
         assert_eq!(second["cumulative_shed_total"].as_u64().unwrap(), shed);
-        assert!(r.audit_records(later + Duration::from_secs(5), 3.0).is_empty());
+        assert!(r
+            .audit_records(later + Duration::from_secs(5), 3.0)
+            .is_empty());
         let _ = fs::remove_file(&path);
     }
 
@@ -1332,7 +1722,12 @@ mod tests {
     /// The keys every `ingress_shed` summary carries; a shutdown summary has
     /// the same ones.
     fn shed_keys(rec: &Value) -> Vec<String> {
-        let mut keys: Vec<String> = rec["ingress_shed"].as_object().unwrap().keys().cloned().collect();
+        let mut keys: Vec<String> = rec["ingress_shed"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .cloned()
+            .collect();
         keys.sort();
         keys
     }
@@ -1351,7 +1746,9 @@ mod tests {
         assert_eq!(report.shed_total(), 0);
         assert_eq!(seen, (0..100).collect::<Vec<_>>());
         assert_eq!(r.offset, fs::metadata(&path).unwrap().len());
-        assert!(r.audit_records(now + Duration::from_secs(2), 3.0).is_empty());
+        assert!(r
+            .audit_records(now + Duration::from_secs(2), 3.0)
+            .is_empty());
         let rows = r.shutdown_records(now + Duration::from_secs(3), 4.0);
         assert_eq!(rows.len(), 1);
         let row = &rows[0]["ingress_shed"];
@@ -1363,9 +1760,17 @@ mod tests {
         assert_eq!(row["cumulative_shed_total"], 0);
         assert_eq!(row["shed_by_reason"]["non_alert_rate"], 0);
         assert_eq!(row["shed_by_reason"]["backlog"], 0);
-        assert!(row["shed_by_type"].as_object().unwrap().values().all(|n| n.as_u64() == Some(0)));
-        assert!(r.shutdown_records(now + Duration::from_secs(4), 5.0).is_empty());
-        assert!(r.audit_records(now + Duration::from_secs(5), 6.0).is_empty());
+        assert!(row["shed_by_type"]
+            .as_object()
+            .unwrap()
+            .values()
+            .all(|n| n.as_u64() == Some(0)));
+        assert!(r
+            .shutdown_records(now + Duration::from_secs(4), 5.0)
+            .is_empty());
+        assert!(r
+            .audit_records(now + Duration::from_secs(5), 6.0)
+            .is_empty());
         let _ = fs::remove_file(&path);
     }
 
@@ -1374,20 +1779,41 @@ mod tests {
         let path = temp_path("shutdown-pressure-quiet-tail");
         // HTTP is the existing Other class (no reserved flow/dns/stats tokens),
         // so a 500-token bucket admits exactly 500 then the quiet 468-line tail.
-        write_lines(&path, &(0..2000).map(|n| line("http", n)).collect::<Vec<_>>());
-        let mut r = IngressReader::new(0, IngressLimits {
-            non_alert_burst: 500, non_alert_per_sec: 2500, ..open_limits()
-        });
+        write_lines(
+            &path,
+            &(0..2000).map(|n| line("http", n)).collect::<Vec<_>>(),
+        );
+        let mut r = IngressReader::new(
+            0,
+            IngressLimits {
+                non_alert_burst: 500,
+                non_alert_per_sec: 2500,
+                ..open_limits()
+            },
+        );
         let now = Instant::now();
         let mut seen = Vec::new();
         let first = r.poll(&path, now, |value| seen.push(sig(value)));
-        assert_eq!((first.examined, first.admitted, first.shed_total()), (2000, 500, 1500));
+        assert_eq!(
+            (first.examined, first.admitted, first.shed_total()),
+            (2000, 500, 1500)
+        );
         let periodic = r.audit_records(now, 1.0);
         assert_eq!(periodic.len(), 1);
-        write_lines(&path, &(2000..2468).map(|n| line("http", n)).collect::<Vec<_>>());
-        let tail = r.poll(&path, now + Duration::from_secs(1), |value| seen.push(sig(value)));
-        assert_eq!((tail.examined, tail.admitted, tail.shed_total()), (468, 468, 0));
-        assert!(r.audit_records(now + Duration::from_secs(2), 3.0).is_empty());
+        write_lines(
+            &path,
+            &(2000..2468).map(|n| line("http", n)).collect::<Vec<_>>(),
+        );
+        let tail = r.poll(&path, now + Duration::from_secs(1), |value| {
+            seen.push(sig(value))
+        });
+        assert_eq!(
+            (tail.examined, tail.admitted, tail.shed_total()),
+            (468, 468, 0)
+        );
+        assert!(r
+            .audit_records(now + Duration::from_secs(2), 3.0)
+            .is_empty());
         let final_rows = r.shutdown_records(now + Duration::from_secs(3), 4.0);
         assert_eq!(final_rows.len(), 1, "at most one added shed/accounting row");
         let final_row = &final_rows[0]["ingress_shed"];
@@ -1395,13 +1821,21 @@ mod tests {
         assert_eq!(final_row["admitted"], 468);
         assert_eq!(final_row["shed_total"], 0);
         assert_eq!(final_row["cumulative_shed_total"], 1500);
-        assert_eq!(periodic[0]["ingress_shed"]["examined"].as_u64().unwrap()
-                   + final_row["examined"].as_u64().unwrap(), 2468);
+        assert_eq!(
+            periodic[0]["ingress_shed"]["examined"].as_u64().unwrap()
+                + final_row["examined"].as_u64().unwrap(),
+            2468
+        );
         assert_eq!(shed_keys(&periodic[0]), shed_keys(&final_rows[0]));
         let expected: Vec<u64> = (0..500).chain(2000..2468).collect();
-        assert_eq!(seen, expected, "read/admit/callback decisions unchanged by summary emission");
+        assert_eq!(
+            seen, expected,
+            "read/admit/callback decisions unchanged by summary emission"
+        );
         assert_eq!(r.offset, fs::metadata(&path).unwrap().len());
-        assert!(r.shutdown_records(now + Duration::from_secs(4), 5.0).is_empty());
+        assert!(r
+            .shutdown_records(now + Duration::from_secs(4), 5.0)
+            .is_empty());
         let _ = fs::remove_file(&path);
     }
 
@@ -1425,12 +1859,18 @@ mod tests {
         let raw = fs::read_to_string(&audit).unwrap();
         assert_eq!(raw.lines().count(), 1);
         assert_eq!(raw.trim_end(), serde_json::to_string(&rows[0]).unwrap());
-        assert!(raw.len() < 4096, "one existing bounded-schema row, no unbounded growth");
+        assert!(
+            raw.len() < 4096,
+            "one existing bounded-schema row, no unbounded growth"
+        );
         assert!(reader.shutdown_records(now, 1.1).is_empty());
         let invalid = directory.join("directory-not-file");
         fs::create_dir(&invalid).unwrap();
         assert!(append_audit_record(&invalid, &rows[0], 1 << 20).is_err());
-        assert!(invalid.is_dir(), "no repair or invented persisted row on write error");
+        assert!(
+            invalid.is_dir(),
+            "no repair or invented persisted row on write error"
+        );
         let _ = fs::remove_dir_all(&directory);
         let _ = fs::remove_file(&path);
     }
@@ -1439,7 +1879,14 @@ mod tests {
     fn shutdown_writes_the_rest_of_an_interval_once_in_the_same_shape() {
         let path = temp_path("shutdown");
         write_lines(&path, &mixed(2000));
-        let mut r = IngressReader::new(0, IngressLimits { examine_per_poll: 100, backlog_bound_bytes: 1, ..open_limits() });
+        let mut r = IngressReader::new(
+            0,
+            IngressLimits {
+                examine_per_poll: 100,
+                backlog_bound_bytes: 1,
+                ..open_limits()
+            },
+        );
         let t0 = Instant::now();
         let mut shed = r.poll(&path, t0, |_| {}).shed_total();
         let first = r.audit_records(t0, 1.0);
@@ -1468,7 +1915,9 @@ mod tests {
         assert_eq!(last[0]["pipeline"], INGRESS_PIPELINE);
         // Never twice: not by a second flush, not by a later interval.
         assert!(r.shutdown_records(stop, 1.5).is_empty());
-        assert!(r.audit_records(stop + Duration::from_secs(5), 6.4).is_empty());
+        assert!(r
+            .audit_records(stop + Duration::from_secs(5), 6.4)
+            .is_empty());
         let _ = fs::remove_file(&path);
     }
 
@@ -1480,13 +1929,25 @@ mod tests {
         // a later interval.
         let path = temp_path("after-shutdown");
         write_lines(&path, &mixed(500));
-        let mut r = IngressReader::new(0, IngressLimits { backlog_bound_bytes: 1, ..open_limits() });
+        let mut r = IngressReader::new(
+            0,
+            IngressLimits {
+                backlog_bound_bytes: 1,
+                ..open_limits()
+            },
+        );
         let t0 = Instant::now();
         assert!(r.poll(&path, t0, |_| {}).shed_total() > 0);
         assert_eq!(r.shutdown_records(t0, 1.0).len(), 1);
         write_lines(&path, &mixed(500));
-        assert!(r.poll(&path, t0 + Duration::from_millis(10), |_| {}).shed_total() > 0);
-        assert!(r.shutdown_records(t0 + Duration::from_millis(20), 1.02).is_empty());
+        assert!(
+            r.poll(&path, t0 + Duration::from_millis(10), |_| {})
+                .shed_total()
+                > 0
+        );
+        assert!(r
+            .shutdown_records(t0 + Duration::from_millis(20), 1.02)
+            .is_empty());
         assert!(r.audit_records(t0 + Duration::from_secs(5), 6.0).is_empty());
         let _ = fs::remove_file(&path);
     }
@@ -1495,17 +1956,33 @@ mod tests {
     fn shutdown_in_the_first_interval_writes_what_was_never_summarised() {
         let path = temp_path("shutdown-first");
         write_lines(&path, &mixed(500));
-        let mut r = IngressReader::new(0, IngressLimits { backlog_bound_bytes: 1, ..open_limits() });
+        let mut r = IngressReader::new(
+            0,
+            IngressLimits {
+                backlog_bound_bytes: 1,
+                ..open_limits()
+            },
+        );
         let t0 = Instant::now();
         let shed = r.poll(&path, t0, |_| {}).shed_total();
         assert!(shed > 0);
         // Stopped before any summary was due.
         let last = r.shutdown_records(t0 + Duration::from_millis(50), 2.0);
         assert_eq!(last.len(), 1);
-        assert_eq!(last[0]["ingress_shed"]["shed_total"].as_u64().unwrap(), shed);
-        assert_eq!(last[0]["ingress_shed"]["cumulative_shed_total"].as_u64().unwrap(), shed);
+        assert_eq!(
+            last[0]["ingress_shed"]["shed_total"].as_u64().unwrap(),
+            shed
+        );
+        assert_eq!(
+            last[0]["ingress_shed"]["cumulative_shed_total"]
+                .as_u64()
+                .unwrap(),
+            shed
+        );
         assert_eq!(last[0]["ingress_shed"]["polls"], 1);
-        assert!(r.shutdown_records(t0 + Duration::from_millis(60), 2.1).is_empty());
+        assert!(r
+            .shutdown_records(t0 + Duration::from_millis(60), 2.1)
+            .is_empty());
         let _ = fs::remove_file(&path);
     }
 
@@ -1522,26 +1999,50 @@ mod tests {
         // Shedding already summarised, and an empty interval since.
         let path = temp_path("shutdown-empty");
         write_lines(&path, &mixed(500));
-        let mut r = IngressReader::new(0, IngressLimits { backlog_bound_bytes: 1, ..open_limits() });
+        let mut r = IngressReader::new(
+            0,
+            IngressLimits {
+                backlog_bound_bytes: 1,
+                ..open_limits()
+            },
+        );
         assert!(r.poll(&path, t0, |_| {}).shed_total() > 0);
         assert_eq!(r.audit_records(t0, 1.0).len(), 1);
         r.poll(&path, t0 + Duration::from_millis(200), |_| {});
-        assert!(r.shutdown_records(t0 + Duration::from_millis(300), 1.3).is_empty());
+        assert!(r
+            .shutdown_records(t0 + Duration::from_millis(300), 1.3)
+            .is_empty());
         let _ = fs::remove_file(&path);
     }
 
     #[test]
     fn shutdown_also_writes_a_pending_alert_backlog_summary() {
         let path = temp_path("shutdown-alerts");
-        write_lines(&path, &(0..300).map(|n| line("alert", n)).collect::<Vec<_>>());
-        let mut r = IngressReader::new(0, IngressLimits { alerts_per_poll: 100, alert_backlog_bound_bytes: 10, ..open_limits() });
+        write_lines(
+            &path,
+            &(0..300).map(|n| line("alert", n)).collect::<Vec<_>>(),
+        );
+        let mut r = IngressReader::new(
+            0,
+            IngressLimits {
+                alerts_per_poll: 100,
+                alert_backlog_bound_bytes: 10,
+                ..open_limits()
+            },
+        );
         let t0 = Instant::now();
         r.poll(&path, t0, |_| {});
         assert_eq!(r.audit_records(t0, 1.0).len(), 1);
         r.poll(&path, t0 + Duration::from_millis(100), |_| {});
-        assert!(r.audit_records(t0 + Duration::from_millis(100), 1.1).is_empty());
+        assert!(r
+            .audit_records(t0 + Duration::from_millis(100), 1.1)
+            .is_empty());
         let last = r.shutdown_records(t0 + Duration::from_millis(150), 1.15);
-        assert_eq!(last.len(), 2, "one added accounting row, existing backlog row preserved");
+        assert_eq!(
+            last.len(),
+            2,
+            "one added accounting row, existing backlog row preserved"
+        );
         let accounting = &last[0]["ingress_shed"];
         assert_eq!(accounting["examined"], 200);
         assert_eq!(accounting["admitted"], 200);
@@ -1551,15 +2052,27 @@ mod tests {
         assert_eq!(rec["interval_end"], "shutdown");
         assert_eq!(rec["alerts_admitted"], 100);
         assert_eq!(rec["alerts_shed"], 0);
-        assert!(r.shutdown_records(t0 + Duration::from_millis(160), 1.16).is_empty());
+        assert!(r
+            .shutdown_records(t0 + Duration::from_millis(160), 1.16)
+            .is_empty());
         let _ = fs::remove_file(&path);
     }
 
     #[test]
     fn an_alert_backlog_is_recorded_and_alerts_keep_being_read() {
         let path = temp_path("alertbacklog");
-        write_lines(&path, &(0..300).map(|n| line("alert", n)).collect::<Vec<_>>());
-        let mut r = IngressReader::new(0, IngressLimits { alerts_per_poll: 100, alert_backlog_bound_bytes: 10, ..open_limits() });
+        write_lines(
+            &path,
+            &(0..300).map(|n| line("alert", n)).collect::<Vec<_>>(),
+        );
+        let mut r = IngressReader::new(
+            0,
+            IngressLimits {
+                alerts_per_poll: 100,
+                alert_backlog_bound_bytes: 10,
+                ..open_limits()
+            },
+        );
         let t0 = Instant::now();
         let mut seen = 0;
         let rep = r.poll(&path, t0, |_| seen += 1);
@@ -1581,8 +2094,17 @@ mod tests {
     #[test]
     fn a_truncated_file_with_unread_bytes_is_counted() {
         let path = temp_path("trunc");
-        write_lines(&path, &(0..300).map(|n| line("alert", n)).collect::<Vec<_>>());
-        let mut r = IngressReader::new(0, IngressLimits { alerts_per_poll: 100, ..open_limits() });
+        write_lines(
+            &path,
+            &(0..300).map(|n| line("alert", n)).collect::<Vec<_>>(),
+        );
+        let mut r = IngressReader::new(
+            0,
+            IngressLimits {
+                alerts_per_poll: 100,
+                ..open_limits()
+            },
+        );
         let t0 = Instant::now();
         r.poll(&path, t0, |_| {});
         let unread = fs::metadata(&path).unwrap().len() - r.offset;
@@ -1604,15 +2126,27 @@ mod tests {
     #[test]
     fn a_rotated_file_is_read_from_its_start_and_the_old_unread_bytes_counted() {
         let path = temp_path("rotate");
-        write_lines(&path, &(0..300).map(|n| line("alert", n)).collect::<Vec<_>>());
-        let mut r = IngressReader::new(0, IngressLimits { alerts_per_poll: 100, ..open_limits() });
+        write_lines(
+            &path,
+            &(0..300).map(|n| line("alert", n)).collect::<Vec<_>>(),
+        );
+        let mut r = IngressReader::new(
+            0,
+            IngressLimits {
+                alerts_per_poll: 100,
+                ..open_limits()
+            },
+        );
         let t0 = Instant::now();
         r.poll(&path, t0, |_| {});
         let unread = fs::metadata(&path).unwrap().len() - r.offset;
         // Rotate by rename; the new file is already longer than the old offset.
         let old = path.with_extension("1");
         fs::rename(&path, &old).unwrap();
-        write_lines(&path, &(1000..1400).map(|n| line("alert", n)).collect::<Vec<_>>());
+        write_lines(
+            &path,
+            &(1000..1400).map(|n| line("alert", n)).collect::<Vec<_>>(),
+        );
         let mut seen = Vec::new();
         r.poll(&path, t0 + Duration::from_secs(1), |v| seen.push(sig(v)));
         assert_eq!(seen, (1000..1100).collect::<Vec<_>>());
@@ -1630,7 +2164,10 @@ mod tests {
         let path = dir.join("ingress-audit.jsonl");
         let rec = json!({"ingress_shed": {"shed_total": 1}});
         append_audit_record(&path, &rec, 200).unwrap();
-        assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(
+            fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
         for _ in 0..10 {
             append_audit_record(&path, &rec, 200).unwrap();
         }
@@ -1650,13 +2187,19 @@ mod tests {
         fs::write(&wide, b"").unwrap();
         fs::set_permissions(&wide, fs::Permissions::from_mode(0o644)).unwrap();
         append_audit_record(&wide, &rec, 1 << 20).unwrap();
-        assert_eq!(fs::metadata(&wide).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(
+            fs::metadata(&wide).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn the_declaration_file_mirrors_the_compiled_limits() {
-        let doc: Value = serde_json::from_str(include_str!("../../../config/service_objectives/ingress_quota.json")).unwrap();
+        let doc: Value = serde_json::from_str(include_str!(
+            "../../../config/service_objectives/ingress_quota.json"
+        ))
+        .unwrap();
         assert_eq!(doc["schema"], "azazel-edge/ingress-quota/v1");
         let quotas = doc["quotas"].as_array().unwrap();
         assert_eq!(quotas.len(), 1);
@@ -1668,133 +2211,271 @@ mod tests {
         assert_eq!(q["non_alert_burst"].as_u64(), Some(d.non_alert_burst));
         assert_eq!(q["alerts_per_poll"].as_u64(), Some(d.alerts_per_poll));
         assert_eq!(q["examine_per_poll"].as_u64(), Some(d.examine_per_poll));
-        assert_eq!(q["poll_work_limit_ms"].as_u64(), Some(d.poll_work_limit.as_millis() as u64));
+        assert_eq!(
+            q["poll_work_limit_ms"].as_u64(),
+            Some(d.poll_work_limit.as_millis() as u64)
+        );
         assert_eq!(q["max_line_bytes"].as_u64(), Some(d.max_line_bytes));
-        assert_eq!(q["backlog_bound_bytes"].as_u64(), Some(d.backlog_bound_bytes));
-        assert_eq!(q["alert_backlog_bound_bytes"].as_u64(), Some(d.alert_backlog_bound_bytes));
-        assert_eq!(q["audit_interval_ms"].as_u64(), Some(d.audit_interval.as_millis() as u64));
-        assert_eq!(q["audit_log_cap_bytes"].as_u64(), Some(d.audit_log_cap_bytes));
+        assert_eq!(
+            q["backlog_bound_bytes"].as_u64(),
+            Some(d.backlog_bound_bytes)
+        );
+        assert_eq!(
+            q["alert_backlog_bound_bytes"].as_u64(),
+            Some(d.alert_backlog_bound_bytes)
+        );
+        assert_eq!(
+            q["audit_interval_ms"].as_u64(),
+            Some(d.audit_interval.as_millis() as u64)
+        );
+        assert_eq!(
+            q["audit_log_cap_bytes"].as_u64(),
+            Some(d.audit_log_cap_bytes)
+        );
         assert_eq!(q["status"], "provisional");
     }
-    fn finite_reader(path:&Path,limits:IngressLimits)->IngressReader {
-        File::create(path).unwrap();let metadata=fs::metadata(path).unwrap();
-        let mut r=IngressReader::new(0,limits);r.enable_finite(&"a".repeat(32),Some(&metadata));r
+    fn finite_reader(path: &Path, limits: IngressLimits) -> IngressReader {
+        File::create(path).unwrap();
+        let metadata = fs::metadata(path).unwrap();
+        let mut r = IngressReader::new(0, limits);
+        r.enable_finite(&"a".repeat(32), Some(&metadata));
+        r
     }
     #[test]
     fn finite_reuses_counts_and_raw_spans_without_equating_admitted_to_decisions() {
-        let path=temp_path("finite-mixed");let mut r=finite_reader(&path,open_limits());
-        let alert=line("alert",7);
-        let body=format!("\n{{bad}}\n{}{}{{\"event_type\":\"alert\"}}\n{}",line("flow",1),alert,alert);
-        write_bytes(&path,body.as_bytes());let mut spans=Vec::new();
-        r.poll_with_span(&path,Instant::now(),|v,span| {
-            let decision=v["event_type"]=="alert" && v["alert"].is_object();
-            if decision {spans.push((span.start_offset,span.end_offset,sha256_hex(span.raw)));}decision
+        let path = temp_path("finite-mixed");
+        let mut r = finite_reader(&path, open_limits());
+        let alert = line("alert", 7);
+        let body = format!(
+            "\n{{bad}}\n{}{}{{\"event_type\":\"alert\"}}\n{}",
+            line("flow", 1),
+            alert,
+            alert
+        );
+        write_bytes(&path, body.as_bytes());
+        let mut spans = Vec::new();
+        r.poll_with_span(&path, Instant::now(), |v, span| {
+            let decision = v["event_type"] == "alert" && v["alert"].is_object();
+            if decision {
+                spans.push((span.start_offset, span.end_offset, sha256_hex(span.raw)));
+            }
+            decision
         });
-        let snapshot=r.finite_snapshot().unwrap();let c=&snapshot["counts"];
-        assert_eq!(c["examined"],6);assert_eq!(c["admitted"],5);assert_eq!(c["normalized_decisions"],2);
-        assert_eq!(c["blank"],1);assert_eq!(c["admitted_without_source"],3);
-        assert_eq!(snapshot["committed_sha256"],sha256_hex(body.as_bytes()));
-        assert_eq!(spans.len(),2);assert_ne!(spans[0].0,spans[1].0);assert_eq!(spans[0].2,spans[1].2);
-        let before=snapshot.clone();r.shutdown_records(Instant::now(),1.0);
-        assert_eq!(r.finite_snapshot().unwrap(),before);fs::remove_file(path).unwrap();
+        let snapshot = r.finite_snapshot().unwrap();
+        let c = &snapshot["counts"];
+        assert_eq!(c["examined"], 6);
+        assert_eq!(c["admitted"], 5);
+        assert_eq!(c["normalized_decisions"], 2);
+        assert_eq!(c["blank"], 1);
+        assert_eq!(c["admitted_without_source"], 3);
+        assert_eq!(snapshot["committed_sha256"], sha256_hex(body.as_bytes()));
+        assert_eq!(spans.len(), 2);
+        assert_ne!(spans[0].0, spans[1].0);
+        assert_eq!(spans[0].2, spans[1].2);
+        let before = snapshot.clone();
+        r.shutdown_records(Instant::now(), 1.0);
+        assert_eq!(r.finite_snapshot().unwrap(), before);
+        fs::remove_file(path).unwrap();
     }
     #[test]
     fn finite_partial_rereads_never_duplicate_committed_hash() {
-        let path=temp_path("finite-tail");let mut r=finite_reader(&path,open_limits());
-        let raw=line("alert",1);let partial=&raw.as_bytes()[..raw.len()-1];write_bytes(&path,partial);
-        for _ in 0..2 {r.poll_with_span(&path,Instant::now(),|_,_|panic!("partial was decided"));}
-        let snapshot=r.finite_snapshot().unwrap();assert_eq!(snapshot["committed_bytes"],0);
-        assert_eq!(snapshot["committed_sha256"],sha256_hex(b""));
-        assert_eq!(snapshot["unfinished_tail"]["raw_sha256"],sha256_hex(partial));
-        write_bytes(&path,b"\n");r.poll_with_span(&path,Instant::now(),|_,_|true);
-        let snapshot=r.finite_snapshot().unwrap();assert_eq!(snapshot["counts"]["normalized_decisions"],1);
-        assert_eq!(snapshot["committed_sha256"],sha256_hex(raw.as_bytes()));assert!(snapshot["unfinished_tail"].is_null());
+        let path = temp_path("finite-tail");
+        let mut r = finite_reader(&path, open_limits());
+        let raw = line("alert", 1);
+        let partial = &raw.as_bytes()[..raw.len() - 1];
+        write_bytes(&path, partial);
+        for _ in 0..2 {
+            r.poll_with_span(&path, Instant::now(), |_, _| panic!("partial was decided"));
+        }
+        let snapshot = r.finite_snapshot().unwrap();
+        assert_eq!(snapshot["committed_bytes"], 0);
+        assert_eq!(snapshot["committed_sha256"], sha256_hex(b""));
+        assert_eq!(
+            snapshot["unfinished_tail"]["raw_sha256"],
+            sha256_hex(partial)
+        );
+        write_bytes(&path, b"\n");
+        r.poll_with_span(&path, Instant::now(), |_, _| true);
+        let snapshot = r.finite_snapshot().unwrap();
+        assert_eq!(snapshot["counts"]["normalized_decisions"], 1);
+        assert_eq!(snapshot["committed_sha256"], sha256_hex(raw.as_bytes()));
+        assert!(snapshot["unfinished_tail"].is_null());
         fs::remove_file(path).unwrap();
     }
     #[test]
     fn finite_oversized_continuation_hashes_each_committed_byte_once() {
-        let path=temp_path("finite-oversize");let mut r=finite_reader(&path,IngressLimits {max_line_bytes:20,..open_limits()});
-        let mut body=vec![b'x';200];write_bytes(&path,&body);
-        r.poll_with_span(&path,Instant::now(),|_,_|false);
-        assert_eq!(r.finite_snapshot().unwrap()["oversized_in_progress"],true);
-        let suffix=b"\n{\"event_type\":\"x\"}\n";body.extend_from_slice(suffix);write_bytes(&path,suffix);
-        r.poll_with_span(&path,Instant::now(),|_,_|false);
-        let snapshot=r.finite_snapshot().unwrap();assert_eq!(snapshot["committed_sha256"],sha256_hex(&body));
-        assert_eq!(snapshot["counts"]["oversized_started"],1);assert_eq!(snapshot["counts"]["examined"],2);
-        assert_eq!(snapshot["oversized_in_progress"],false);fs::remove_file(path).unwrap();
+        let path = temp_path("finite-oversize");
+        let mut r = finite_reader(
+            &path,
+            IngressLimits {
+                max_line_bytes: 20,
+                ..open_limits()
+            },
+        );
+        let mut body = vec![b'x'; 200];
+        write_bytes(&path, &body);
+        r.poll_with_span(&path, Instant::now(), |_, _| false);
+        assert_eq!(r.finite_snapshot().unwrap()["oversized_in_progress"], true);
+        let suffix = b"\n{\"event_type\":\"x\"}\n";
+        body.extend_from_slice(suffix);
+        write_bytes(&path, suffix);
+        r.poll_with_span(&path, Instant::now(), |_, _| false);
+        let snapshot = r.finite_snapshot().unwrap();
+        assert_eq!(snapshot["committed_sha256"], sha256_hex(&body));
+        assert_eq!(snapshot["counts"]["oversized_started"], 1);
+        assert_eq!(snapshot["counts"]["examined"], 2);
+        assert_eq!(snapshot["oversized_in_progress"], false);
+        fs::remove_file(path).unwrap();
     }
     #[test]
     fn finite_reset_retains_observed_counts_but_refuses_contiguous_hash() {
-        for replaced in [false,true] {
-            let path=temp_path("finite-reset");let mut r=finite_reader(&path,open_limits());
-            write_bytes(&path,line("alert",1).as_bytes());r.poll_with_span(&path,Instant::now(),|_,_|true);
-            let old=path.with_extension("old");
-            if replaced {fs::rename(&path,&old).unwrap();}
-            fs::write(&path,b"\n").unwrap();r.poll_with_span(&path,Instant::now(),|_,_|false);
-            let snapshot=r.finite_snapshot().unwrap();assert_eq!(snapshot["measurement_valid"],false);
-            assert!(snapshot["committed_sha256"].is_null());assert_eq!(snapshot["counts"]["normalized_decisions"],1);
-            assert_eq!(snapshot["invalid_reason"],if replaced {"identity_changed"} else {"truncation_observed"});
-            fs::remove_file(path).unwrap();if replaced {fs::remove_file(old).unwrap();}
+        for replaced in [false, true] {
+            let path = temp_path("finite-reset");
+            let mut r = finite_reader(&path, open_limits());
+            write_bytes(&path, line("alert", 1).as_bytes());
+            r.poll_with_span(&path, Instant::now(), |_, _| true);
+            let old = path.with_extension("old");
+            if replaced {
+                fs::rename(&path, &old).unwrap();
+            }
+            fs::write(&path, b"\n").unwrap();
+            r.poll_with_span(&path, Instant::now(), |_, _| false);
+            let snapshot = r.finite_snapshot().unwrap();
+            assert_eq!(snapshot["measurement_valid"], false);
+            assert!(snapshot["committed_sha256"].is_null());
+            assert_eq!(snapshot["counts"]["normalized_decisions"], 1);
+            assert_eq!(
+                snapshot["invalid_reason"],
+                if replaced {
+                    "identity_changed"
+                } else {
+                    "truncation_observed"
+                }
+            );
+            fs::remove_file(path).unwrap();
+            if replaced {
+                fs::remove_file(old).unwrap();
+            }
         }
     }
     #[test]
     fn finite_checked_overflow_and_missing_initial_metadata_never_change_callbacks() {
-        let path=temp_path("finite-overflow");let mut r=finite_reader(&path,open_limits());
-        r.finite.as_mut().unwrap().counts.as_mut().unwrap().examined=FINITE_MAX;
-        write_bytes(&path,line("alert",1).as_bytes());let mut called=0;
-        r.poll_with_span(&path,Instant::now(),|_,_|{called+=1;true});assert_eq!(called,1);
-        let snapshot=r.finite_snapshot().unwrap();assert!(snapshot["counts"].is_null());
-        assert_eq!(snapshot["invalid_reason"],"counter_overflow");
-        let mut r=IngressReader::new(0,open_limits());r.enable_finite(&"b".repeat(32),None);
-        r.poll_with_span(&path,Instant::now(),|_,_|true);
-        assert_eq!(r.finite_snapshot().unwrap()["invalid_reason"],"initial_metadata_unavailable");fs::remove_file(path).unwrap();
+        let path = temp_path("finite-overflow");
+        let mut r = finite_reader(&path, open_limits());
+        r.finite.as_mut().unwrap().counts.as_mut().unwrap().examined = FINITE_MAX;
+        write_bytes(&path, line("alert", 1).as_bytes());
+        let mut called = 0;
+        r.poll_with_span(&path, Instant::now(), |_, _| {
+            called += 1;
+            true
+        });
+        assert_eq!(called, 1);
+        let snapshot = r.finite_snapshot().unwrap();
+        assert!(snapshot["counts"].is_null());
+        assert_eq!(snapshot["invalid_reason"], "counter_overflow");
+        let mut r = IngressReader::new(0, open_limits());
+        r.enable_finite(&"b".repeat(32), None);
+        r.poll_with_span(&path, Instant::now(), |_, _| true);
+        assert_eq!(
+            r.finite_snapshot().unwrap()["invalid_reason"],
+            "initial_metadata_unavailable"
+        );
+        fs::remove_file(path).unwrap();
     }
 
     #[test]
     fn finite_startup_identity_and_nonzero_frontier_are_not_reconstructed_later() {
-        let path=temp_path("finite-initial");write_bytes(&path,b"old excluded data\n");
-        let metadata=fs::metadata(&path).unwrap();let mut r=IngressReader::new(metadata.len(),open_limits());
-        r.enable_finite(&"a".repeat(32),Some(&metadata));let alert=line("alert",1);write_bytes(&path,alert.as_bytes());
-        r.poll_with_span(&path,Instant::now(),|_,span| {assert_eq!(span.start_offset,metadata.len());true});
-        let snapshot=r.finite_snapshot().unwrap();assert_eq!(snapshot["start_offset"],metadata.len());
-        assert_eq!(snapshot["committed_bytes"],alert.len());assert_eq!(snapshot["committed_sha256"],sha256_hex(alert.as_bytes()));
+        let path = temp_path("finite-initial");
+        write_bytes(&path, b"old excluded data\n");
+        let metadata = fs::metadata(&path).unwrap();
+        let mut r = IngressReader::new(metadata.len(), open_limits());
+        r.enable_finite(&"a".repeat(32), Some(&metadata));
+        let alert = line("alert", 1);
+        write_bytes(&path, alert.as_bytes());
+        r.poll_with_span(&path, Instant::now(), |_, span| {
+            assert_eq!(span.start_offset, metadata.len());
+            true
+        });
+        let snapshot = r.finite_snapshot().unwrap();
+        assert_eq!(snapshot["start_offset"], metadata.len());
+        assert_eq!(snapshot["committed_bytes"], alert.len());
+        assert_eq!(snapshot["committed_sha256"], sha256_hex(alert.as_bytes()));
         fs::remove_file(&path).unwrap();
-
     }
 
     #[test]
     fn finite_first_open_replacement_is_observation_only_and_preserves_legacy_processing() {
-        let path=temp_path("finite-legacy-first-open");fs::write(&path,line("alert",1)).unwrap();
-        let metadata=fs::metadata(&path).unwrap();let old=path.with_extension("old");fs::rename(&path,&old).unwrap();
-        fs::write(&path,format!("{}{}",line("alert",2),line("alert",3))).unwrap();
-        let mut legacy=IngressReader::new(metadata.len(),open_limits());
-        let mut finite=IngressReader::new(metadata.len(),open_limits());finite.enable_finite(&"b".repeat(32),Some(&metadata));
-        let mut original=Vec::new();let mut measured=Vec::new();let now=Instant::now();
-        let expected=legacy.poll(&path,now,|v|original.push(sig(v)));
-        let actual=finite.poll_with_span(&path,now,|v,_|{measured.push(sig(v));true});
-        assert_eq!(original,vec![3]);assert_eq!(measured,original);assert_eq!(actual,expected);
-        assert_eq!(finite.offset,legacy.offset);assert_eq!(finite.pending.file_replacements,legacy.pending.file_replacements);
-        assert_eq!(finite.finite_snapshot().unwrap()["invalid_reason"],"identity_changed");
+        let path = temp_path("finite-legacy-first-open");
+        fs::write(&path, line("alert", 1)).unwrap();
+        let metadata = fs::metadata(&path).unwrap();
+        let old = path.with_extension("old");
+        fs::rename(&path, &old).unwrap();
+        fs::write(&path, format!("{}{}", line("alert", 2), line("alert", 3))).unwrap();
+        let mut legacy = IngressReader::new(metadata.len(), open_limits());
+        let mut finite = IngressReader::new(metadata.len(), open_limits());
+        finite.enable_finite(&"b".repeat(32), Some(&metadata));
+        let mut original = Vec::new();
+        let mut measured = Vec::new();
+        let now = Instant::now();
+        let expected = legacy.poll(&path, now, |v| original.push(sig(v)));
+        let actual = finite.poll_with_span(&path, now, |v, _| {
+            measured.push(sig(v));
+            true
+        });
+        assert_eq!(original, vec![3]);
+        assert_eq!(measured, original);
+        assert_eq!(actual, expected);
+        assert_eq!(finite.offset, legacy.offset);
+        assert_eq!(
+            finite.pending.file_replacements,
+            legacy.pending.file_replacements
+        );
+        assert_eq!(
+            finite.finite_snapshot().unwrap()["invalid_reason"],
+            "identity_changed"
+        );
         fs::remove_file(&path).unwrap();
-        for _ in 0..2 {finite.poll_with_span(&path,Instant::now(),|_,_|panic!("missing input callback"));}
-        let snapshot=finite.finite_snapshot().unwrap();assert_eq!(snapshot["counts"]["polls"],3);
-        assert_eq!(snapshot["last_stop"],"NoFile");assert_eq!(finite.pending.polls,1);
+        for _ in 0..2 {
+            finite.poll_with_span(&path, Instant::now(), |_, _| {
+                panic!("missing input callback")
+            });
+        }
+        let snapshot = finite.finite_snapshot().unwrap();
+        assert_eq!(snapshot["counts"]["polls"], 3);
+        assert_eq!(snapshot["last_stop"], "NoFile");
+        assert_eq!(finite.pending.polls, 1);
         fs::remove_file(old).unwrap();
     }
 
     #[test]
     fn finite_cost_meter_does_not_change_reader_transitions_or_callbacks() {
-        let path=temp_path("finite-cost-parity");let mut original=finite_reader(&path,open_limits());
-        let metadata=fs::metadata(&path).unwrap();let mut measured=IngressReader::new(0,open_limits());
-        measured.enable_finite(&"a".repeat(32),Some(&metadata));measured.enable_cost();
-        write_bytes(&path,format!("{}{}",line("flow",1),line("alert",2)).as_bytes());
-        let mut a=Vec::new();let mut b=Vec::new();let now=Instant::now();
-        let ra=original.poll_with_span(&path,now,|v,_|{a.push(v.clone());v["event_type"]=="alert"});
-        let rb=measured.poll_with_span(&path,now,|v,_|{b.push(v.clone());v["event_type"]=="alert"});
-        assert_eq!(a,b);assert_eq!(ra,rb);assert_eq!(original.offset,measured.offset);
-        assert_eq!(original.finite_snapshot(),measured.finite_snapshot());
-        assert!(original.cost_snapshot().is_none());assert!(measured.cost_snapshot().is_some());
+        let path = temp_path("finite-cost-parity");
+        let mut original = finite_reader(&path, open_limits());
+        let metadata = fs::metadata(&path).unwrap();
+        let mut measured = IngressReader::new(0, open_limits());
+        measured.enable_finite(&"a".repeat(32), Some(&metadata));
+        measured.enable_cost();
+        write_bytes(
+            &path,
+            format!("{}{}", line("flow", 1), line("alert", 2)).as_bytes(),
+        );
+        let mut a = Vec::new();
+        let mut b = Vec::new();
+        let now = Instant::now();
+        let ra = original.poll_with_span(&path, now, |v, _| {
+            a.push(v.clone());
+            v["event_type"] == "alert"
+        });
+        let rb = measured.poll_with_span(&path, now, |v, _| {
+            b.push(v.clone());
+            v["event_type"] == "alert"
+        });
+        assert_eq!(a, b);
+        assert_eq!(ra, rb);
+        assert_eq!(original.offset, measured.offset);
+        assert_eq!(original.finite_snapshot(), measured.finite_snapshot());
+        assert!(original.cost_snapshot().is_none());
+        assert!(measured.cost_snapshot().is_some());
         fs::remove_file(path).unwrap();
     }
-
 }

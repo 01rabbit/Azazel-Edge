@@ -1,14 +1,16 @@
 mod audit_chain;
-mod ingress;
 #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
 mod gateway;
+mod ingress;
 #[cfg(not(all(target_os = "linux", target_pointer_width = "64")))]
 mod gateway {
-    pub fn may_forward() -> bool { true }
+    pub fn may_forward() -> bool {
+        true
+    }
     pub fn tag(_: &mut serde_json::Value) {}
 }
-mod instance;
 mod confinement;
+mod instance;
 mod live_origin;
 mod load_cost;
 mod release;
@@ -18,16 +20,16 @@ mod undelivered;
 use ingress::{append_audit_record, IngressLimits, IngressReader, PollReport};
 use release::{
     abandon_release_task, activate_release_task, admit_release_task, build_flow_throttle_task,
-    nft_comment_arg, nft_family, owned_state_matches_plan, process_due_releases, Admission, FlowScope, LeaseNow,
-    ReleaseTask, THROTTLE_CHAIN,
+    nft_comment_arg, nft_family, owned_state_matches_plan, process_due_releases, Admission,
+    FlowScope, LeaseNow, ReleaseTask, THROTTLE_CHAIN,
 };
 #[cfg(test)]
 use release::{build_release_task, prepare_release_task};
 use safety::{ProtectedMatch, ProtectedSet};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::HashMap;
 use std::collections::hash_map::DefaultHasher;
+use std::collections::HashMap;
 use std::env;
 use std::fs::{self, OpenOptions};
 use std::hash::{Hash, Hasher};
@@ -208,8 +210,10 @@ fn load_redirect_policy(path: &str) -> Result<Option<RedirectPolicyConfig>, Stri
     if !source.exists() {
         return Ok(None);
     }
-    let raw = fs::read_to_string(source).map_err(|e| format!("redirect_policy_read_failed:{}", e))?;
-    let parsed: RedirectPolicyRoot = serde_yaml::from_str(&raw).map_err(|e| format!("redirect_policy_parse_failed:{}", e))?;
+    let raw =
+        fs::read_to_string(source).map_err(|e| format!("redirect_policy_read_failed:{}", e))?;
+    let parsed: RedirectPolicyRoot =
+        serde_yaml::from_str(&raw).map_err(|e| format!("redirect_policy_parse_failed:{}", e))?;
     Ok(parsed.redirect_policy)
 }
 
@@ -238,7 +242,10 @@ fn stdout_mode(value: Option<String>) -> StdoutMode {
         Some("summary") => StdoutMode::Summary,
         Some("off") => StdoutMode::Off,
         Some(other) => {
-            eprintln!("AZAZEL_EVENT_STDOUT={:?} is not full|summary|off; using full", other);
+            eprintln!(
+                "AZAZEL_EVENT_STDOUT={:?} is not full|summary|off; using full",
+                other
+            );
             StdoutMode::Full
         }
     }
@@ -301,15 +308,23 @@ fn load_config() -> Config {
         }
     }
 
-    let redirect_policy_path = env::var("AZAZEL_REDIRECT_POLICY_PATH").unwrap_or_else(|_| "config/redirect_policy.yaml".to_string());
-    let (redirect_policy, redirect_policy_source) = match load_redirect_policy(&redirect_policy_path) {
-        Ok(Some(policy)) => (Some(policy), format!("file:{}", redirect_policy_path)),
-        Ok(None) => (None, "env_honeypot_fallback".to_string()),
-        Err(e) => {
-            eprintln!("redirect policy load failed, using fail-safe notify fallback: {}", e);
-            (None, format!("invalid_file_notify_fallback:{}", redirect_policy_path))
-        }
-    };
+    let redirect_policy_path = env::var("AZAZEL_REDIRECT_POLICY_PATH")
+        .unwrap_or_else(|_| "config/redirect_policy.yaml".to_string());
+    let (redirect_policy, redirect_policy_source) =
+        match load_redirect_policy(&redirect_policy_path) {
+            Ok(Some(policy)) => (Some(policy), format!("file:{}", redirect_policy_path)),
+            Ok(None) => (None, "env_honeypot_fallback".to_string()),
+            Err(e) => {
+                eprintln!(
+                    "redirect policy load failed, using fail-safe notify fallback: {}",
+                    e
+                );
+                (
+                    None,
+                    format!("invalid_file_notify_fallback:{}", redirect_policy_path),
+                )
+            }
+        };
 
     // The TTL is bounded by Edge constants; the environment can shorten it,
     // never lengthen it past MAX_LEASE_TTL_SEC.
@@ -319,8 +334,10 @@ fn load_config() -> Config {
         .unwrap_or_else(|_| "/etc/azazel-edge/protected-flows.yaml".to_string());
 
     Config {
-        eve_path: env::var("AZAZEL_EVE_PATH").unwrap_or_else(|_| "/var/log/suricata/eve.json".to_string()),
-        ai_socket_path: env::var("AZAZEL_AI_SOCKET").unwrap_or_else(|_| "/run/azazel-edge-ai/ai-bridge.sock".to_string()),
+        eve_path: env::var("AZAZEL_EVE_PATH")
+            .unwrap_or_else(|_| "/var/log/suricata/eve.json".to_string()),
+        ai_socket_path: env::var("AZAZEL_AI_SOCKET")
+            .unwrap_or_else(|_| "/run/azazel-edge-ai/ai-bridge.sock".to_string()),
         normalized_log_path: env::var("AZAZEL_NORMALIZED_EVENT_LOG")
             .unwrap_or_else(|_| "/var/log/azazel-edge/normalized-events.jsonl".to_string()),
         from_start,
@@ -333,7 +350,8 @@ fn load_config() -> Config {
         event_stdout: stdout_mode(env::var("AZAZEL_EVENT_STDOUT").ok()),
         defense_enforce: env_bool("AZAZEL_DEFENSE_ENFORCE", false),
         defense_dry_run: env_bool("AZAZEL_DEFENSE_DRY_RUN", true),
-        defense_enforce_level: env::var("AZAZEL_DEFENSE_ENFORCE_LEVEL").unwrap_or_else(|_| "advisory".to_string()),
+        defense_enforce_level: env::var("AZAZEL_DEFENSE_ENFORCE_LEVEL")
+            .unwrap_or_else(|_| "advisory".to_string()),
         defense_action_ttl_sec: ttl,
         defense_ttl_source: ttl_source.to_string(),
         protected_flows_path: protected_flows_path.clone(),
@@ -343,7 +361,9 @@ fn load_config() -> Config {
         undelivered_spool_path: env::var("AZAZEL_UNDELIVERED_SPOOL").unwrap_or_else(|_| {
             let ledger = env::var("AZAZEL_DEFENSE_RELEASE_LEDGER")
                 .unwrap_or_else(|_| "/var/lib/azazel-edge/release-ledger.json".to_string());
-            undelivered::default_path(&ledger).to_string_lossy().into_owned()
+            undelivered::default_path(&ledger)
+                .to_string_lossy()
+                .into_owned()
         }),
         // A size, bounded both ways (64 KiB .. 64 MiB); default 8 MiB.
         undelivered_spool_cap_bytes: env::var("AZAZEL_UNDELIVERED_SPOOL_CAP_BYTES")
@@ -362,8 +382,12 @@ fn load_config() -> Config {
         redirect_policy_path,
         redirect_policy,
         redirect_policy_source,
-        decoy_evidence_owner: safety::DecoyEvidenceOwner::resolve(env::var(safety::DECOY_EVIDENCE_OWNER_ENV).ok().as_deref()),
-        decoy_reachability: safety::DecoyReachability::resolve(env::var(safety::DECOY_REACHABILITY_ENV).ok().as_deref()),
+        decoy_evidence_owner: safety::DecoyEvidenceOwner::resolve(
+            env::var(safety::DECOY_EVIDENCE_OWNER_ENV).ok().as_deref(),
+        ),
+        decoy_reachability: safety::DecoyReachability::resolve(
+            env::var(safety::DECOY_REACHABILITY_ENV).ok().as_deref(),
+        ),
     }
 }
 
@@ -374,29 +398,65 @@ fn build_normalized_event(v: &Value) -> Option<NormalizedEvent> {
     }
 
     let alert = v.get("alert").and_then(|x| x.as_object())?;
-    let severity = alert.get("severity").and_then(|x| x.as_u64()).unwrap_or(3).min(10) as u8;
+    let severity = alert
+        .get("severity")
+        .and_then(|x| x.as_u64())
+        .unwrap_or(3)
+        .min(10) as u8;
     // Standard Suricata EVE uses "signature_id"; accept legacy/custom "sid" as fallback.
     let sid = alert
         .get("signature_id")
         .or_else(|| alert.get("sid"))
         .and_then(|x| x.as_u64())
         .unwrap_or(0);
-    let attack_type = alert.get("signature").and_then(|x| x.as_str()).unwrap_or("unknown").to_string();
-    let category = alert.get("category").and_then(|x| x.as_str()).unwrap_or("unknown").to_string();
+    let attack_type = alert
+        .get("signature")
+        .and_then(|x| x.as_str())
+        .unwrap_or("unknown")
+        .to_string();
+    let category = alert
+        .get("category")
+        .and_then(|x| x.as_str())
+        .unwrap_or("unknown")
+        .to_string();
 
-    let dst_port = v.get("dest_port").and_then(|x| x.as_u64()).unwrap_or(0).min(u16::MAX as u64) as u16;
+    let dst_port = v
+        .get("dest_port")
+        .and_then(|x| x.as_u64())
+        .unwrap_or(0)
+        .min(u16::MAX as u64) as u16;
 
-    let protocol = v.get("proto").and_then(|x| x.as_str()).unwrap_or("unknown").to_string();
+    let protocol = v
+        .get("proto")
+        .and_then(|x| x.as_str())
+        .unwrap_or("unknown")
+        .to_string();
 
-    let action = alert.get("action").and_then(|x| x.as_str()).unwrap_or("allowed").to_string();
+    let action = alert
+        .get("action")
+        .and_then(|x| x.as_str())
+        .unwrap_or("allowed")
+        .to_string();
 
     let risk_score = ((11_u16.saturating_sub(severity as u16)) * 9).min(100) as u8;
     let confidence = if sid > 0 { 90 } else { 50 };
 
     Some(NormalizedEvent {
-        ts: v.get("timestamp").and_then(|x| x.as_str()).unwrap_or("").to_string(),
-        src_ip: v.get("src_ip").and_then(|x| x.as_str()).unwrap_or("").to_string(),
-        dst_ip: v.get("dest_ip").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+        ts: v
+            .get("timestamp")
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .to_string(),
+        src_ip: v
+            .get("src_ip")
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .to_string(),
+        dst_ip: v
+            .get("dest_ip")
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .to_string(),
         attack_type,
         severity,
         target_port: dst_port,
@@ -500,7 +560,10 @@ fn decide_defense(ev: &NormalizedEvent) -> DefensiveDecision {
 fn shell_quote(raw: &str) -> String {
     if raw.is_empty() {
         "''".to_string()
-    } else if raw.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, ':' | '.' | '_' | '-' | '/')) {
+    } else if raw
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, ':' | '.' | '_' | '-' | '/'))
+    {
         raw.to_string()
     } else {
         format!("'{}'", raw.replace('\'', "'\\''"))
@@ -508,11 +571,19 @@ fn shell_quote(raw: &str) -> String {
 }
 
 fn command_to_string(argv: &[String]) -> String {
-    argv.iter().map(|part| shell_quote(part)).collect::<Vec<String>>().join(" ")
+    argv.iter()
+        .map(|part| shell_quote(part))
+        .collect::<Vec<String>>()
+        .join(" ")
 }
 
 #[cfg(test)]
-fn build_enforcement_plan(ev: &NormalizedEvent, decision: &DefensiveDecision, iface: &str, honeypot_port: u16) -> EnforcementPlan {
+fn build_enforcement_plan(
+    ev: &NormalizedEvent,
+    decision: &DefensiveDecision,
+    iface: &str,
+    honeypot_port: u16,
+) -> EnforcementPlan {
     build_enforcement_plan_owned(ev, decision, iface, honeypot_port, None)
 }
 
@@ -553,7 +624,15 @@ fn flow_scope(ev: &NormalizedEvent) -> Option<FlowScope> {
 /// port, protocol and rule id -- not the decided action or the mechanism,
 /// which a policy or code change can alter for the same alert.
 fn event_key(ev: &NormalizedEvent) -> String {
-    let material = format!("{}|{}|{}|{}|{}|{}", ev.ts, ev.src_ip, ev.dst_ip, ev.target_port, ev.protocol.to_ascii_lowercase(), ev.sid);
+    let material = format!(
+        "{}|{}|{}|{}|{}|{}",
+        ev.ts,
+        ev.src_ip,
+        ev.dst_ip,
+        ev.target_port,
+        ev.protocol.to_ascii_lowercase(),
+        ev.sid
+    );
     let mut hash = 0xcbf29ce484222325_u64;
     for byte in material.as_bytes() {
         hash ^= *byte as u64;
@@ -577,20 +656,44 @@ fn strength_for(ev: &NormalizedEvent) -> (&'static str, u32, u32) {
 fn flow_limit_argv(verb: &str, flow: &FlowScope, rate: u32, burst: u32) -> Vec<String> {
     let family = nft_family(&flow.source_ip).unwrap_or("ip");
     let mut argv = vec![
-        "nft".to_string(), verb.to_string(), "rule".to_string(), "inet".to_string(), "azazel_edge".to_string(),
-        THROTTLE_CHAIN.to_string(), family.to_string(), "saddr".to_string(), flow.source_ip.clone(),
-        family.to_string(), "daddr".to_string(), flow.destination_ip.clone(),
+        "nft".to_string(),
+        verb.to_string(),
+        "rule".to_string(),
+        "inet".to_string(),
+        "azazel_edge".to_string(),
+        THROTTLE_CHAIN.to_string(),
+        family.to_string(),
+        "saddr".to_string(),
+        flow.source_ip.clone(),
+        family.to_string(),
+        "daddr".to_string(),
+        flow.destination_ip.clone(),
     ];
     if release::protocol_has_port(&flow.protocol) {
-        argv.extend([flow.protocol.clone(), "dport".to_string(), flow.destination_port.to_string()]);
+        argv.extend([
+            flow.protocol.clone(),
+            "dport".to_string(),
+            flow.destination_port.to_string(),
+        ]);
     } else {
         // ICMP/ICMPv6: the protocol is matched, so no TCP/UDP of the flow is
         // ever in scope.
-        argv.extend(["meta".to_string(), "l4proto".to_string(), flow.protocol.clone()]);
+        argv.extend([
+            "meta".to_string(),
+            "l4proto".to_string(),
+            flow.protocol.clone(),
+        ]);
     }
     argv.extend([
-        "limit".to_string(), "rate".to_string(), "over".to_string(), rate.to_string(), "kbytes/second".to_string(),
-        "burst".to_string(), burst.to_string(), "kbytes".to_string(), "drop".to_string(),
+        "limit".to_string(),
+        "rate".to_string(),
+        "over".to_string(),
+        rate.to_string(),
+        "kbytes/second".to_string(),
+        "burst".to_string(),
+        burst.to_string(),
+        "kbytes".to_string(),
+        "drop".to_string(),
     ]);
     argv
 }
@@ -610,8 +713,11 @@ fn build_enforcement_plan_owned(
     // An owned nft rule carries its owner token as an nft quoted string. A
     // token that cannot be one gives no owned plan (admission rejects that
     // task before anything is executed).
-    let owned_nft = release_task
-        .and_then(|task| nft_comment_arg(&task.owner_token).ok().map(|comment| (task, comment)));
+    let owned_nft = release_task.and_then(|task| {
+        nft_comment_arg(&task.owner_token)
+            .ok()
+            .map(|comment| (task, comment))
+    });
 
     if decision.action == "throttle" {
         if let Some(flow) = flow_scope(ev) {
@@ -621,8 +727,14 @@ fn build_enforcement_plan_owned(
                 command.push("comment".to_string());
                 command.push(comment.clone());
                 rollback.push(vec![
-                    "nft".to_string(), "delete".to_string(), "rule".to_string(), "inet".to_string(), "azazel_edge".to_string(),
-                    THROTTLE_CHAIN.to_string(), "handle".to_string(), format!("<owned:{}>", task.owner_token),
+                    "nft".to_string(),
+                    "delete".to_string(),
+                    "rule".to_string(),
+                    "inet".to_string(),
+                    "azazel_edge".to_string(),
+                    THROTTLE_CHAIN.to_string(),
+                    "handle".to_string(),
+                    format!("<owned:{}>", task.owner_token),
                 ]);
             } else {
                 rollback.push(flow_limit_argv("delete", &flow, rate, burst));
@@ -638,18 +750,39 @@ fn build_enforcement_plan_owned(
     if decision.action == "redirect" {
         if let Some(flow) = flow_scope(ev).filter(|f| f.protocol == "tcp") {
             let mut matches = vec![
-                "iifname".to_string(), format!("\"{}\"", iface), "ip".to_string(), "saddr".to_string(), flow.source_ip.clone(),
-                "ip".to_string(), "daddr".to_string(), flow.destination_ip.clone(), "tcp".to_string(), "dport".to_string(),
+                "iifname".to_string(),
+                format!("\"{}\"", iface),
+                "ip".to_string(),
+                "saddr".to_string(),
+                flow.source_ip.clone(),
+                "ip".to_string(),
+                "daddr".to_string(),
+                flow.destination_ip.clone(),
+                "tcp".to_string(),
+                "dport".to_string(),
                 flow.destination_port.to_string(),
             ];
             // Mark the connections this lease redirects, so its release can
             // end exactly those (conntrack by mark and tuple).
             if let Some(task) = release_task.filter(|t| t.ct_mark != 0) {
-                matches.extend(["ct".to_string(), "mark".to_string(), "set".to_string(), task.ct_mark.to_string()]);
+                matches.extend([
+                    "ct".to_string(),
+                    "mark".to_string(),
+                    "set".to_string(),
+                    task.ct_mark.to_string(),
+                ]);
             }
-            matches.extend(["redirect".to_string(), "to".to_string(), honeypot_port.to_string()]);
+            matches.extend([
+                "redirect".to_string(),
+                "to".to_string(),
+                honeypot_port.to_string(),
+            ]);
             let mut command = vec![
-                "nft".to_string(), "insert".to_string(), "rule".to_string(), "inet".to_string(), "azazel_edge".to_string(),
+                "nft".to_string(),
+                "insert".to_string(),
+                "rule".to_string(),
+                "inet".to_string(),
+                "azazel_edge".to_string(),
                 "prerouting".to_string(),
             ];
             command.extend(matches.clone());
@@ -657,12 +790,22 @@ fn build_enforcement_plan_owned(
                 command.push("comment".to_string());
                 command.push(comment.clone());
                 rollback.push(vec![
-                    "nft".to_string(), "delete".to_string(), "rule".to_string(), "inet".to_string(), "azazel_edge".to_string(),
-                    "prerouting".to_string(), "handle".to_string(), format!("<owned:{}>", task.owner_token),
+                    "nft".to_string(),
+                    "delete".to_string(),
+                    "rule".to_string(),
+                    "inet".to_string(),
+                    "azazel_edge".to_string(),
+                    "prerouting".to_string(),
+                    "handle".to_string(),
+                    format!("<owned:{}>", task.owner_token),
                 ]);
             } else {
                 let mut delete = vec![
-                    "nft".to_string(), "delete".to_string(), "rule".to_string(), "inet".to_string(), "azazel_edge".to_string(),
+                    "nft".to_string(),
+                    "delete".to_string(),
+                    "rule".to_string(),
+                    "inet".to_string(),
+                    "azazel_edge".to_string(),
                     "prerouting".to_string(),
                 ];
                 delete.extend(matches);
@@ -691,7 +834,10 @@ fn build_enforcement_plan_owned(
                 command_to_string(&shown)
             })
             .collect::<Vec<String>>(),
-        rollback_commands: rollback.iter().map(|argv| command_to_string(argv)).collect::<Vec<String>>(),
+        rollback_commands: rollback
+            .iter()
+            .map(|argv| command_to_string(argv))
+            .collect::<Vec<String>>(),
         apply_argv: apply,
     }
 }
@@ -710,9 +856,21 @@ fn run_command_with_timeout(argv: &[String], timeout: Duration) -> Result<(), St
     }
     match release::run_bounded(argv, timeout) {
         Ok(result) if result.returncode == 0 => Ok(()),
-        Ok(result) => Err(format!("command failed (exit={}): {}", result.returncode, command_to_string(argv))),
-        Err(e) if e == "command timeout" => Err(format!("command timeout after {:?}: {}", timeout, command_to_string(argv))),
-        Err(e) => Err(format!("command exec error: {} ({})", e, command_to_string(argv))),
+        Ok(result) => Err(format!(
+            "command failed (exit={}): {}",
+            result.returncode,
+            command_to_string(argv)
+        )),
+        Err(e) if e == "command timeout" => Err(format!(
+            "command timeout after {:?}: {}",
+            timeout,
+            command_to_string(argv)
+        )),
+        Err(e) => Err(format!(
+            "command exec error: {} ({})",
+            e,
+            command_to_string(argv)
+        )),
     }
 }
 
@@ -721,9 +879,15 @@ fn run_command_with_timeout(argv: &[String], timeout: Duration) -> Result<(), St
 /// to notification, flow-scoped temporary restriction and decoy redirect.
 fn action_allowlist(level: &str, high_impact_auto: bool) -> Vec<String> {
     match level {
-        "full-auto" => vec!["observe", "notify", "throttle", "redirect"].iter().map(|s| s.to_string()).collect(),
+        "full-auto" => vec!["observe", "notify", "throttle", "redirect"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect(),
         "semi-auto" => {
-            let mut base = vec!["observe", "notify", "throttle"].iter().map(|s| s.to_string()).collect::<Vec<String>>();
+            let mut base = vec!["observe", "notify", "throttle"]
+                .iter()
+                .map(|s| s.to_string())
+                .collect::<Vec<String>>();
             if high_impact_auto {
                 base.push("redirect".to_string());
             }
@@ -766,7 +930,10 @@ fn should_execute_action(action: &str, cfg: &Config) -> (bool, String) {
     if allowed.iter().any(|x| x == action) {
         (true, "policy_permitted".to_string())
     } else {
-        (false, "approval_required_for_high_impact_action".to_string())
+        (
+            false,
+            "approval_required_for_high_impact_action".to_string(),
+        )
     }
 }
 
@@ -832,7 +999,10 @@ fn legacy_trace_ids(ev: &NormalizedEvent) -> Vec<String> {
 /// The rollback of the lease in force (by owner token, as every owned plan).
 fn held_rollback(held: &ReleaseTask) -> Vec<String> {
     match release::owned_nft_chain(held) {
-        Some(chain) => vec![format!("nft delete rule inet azazel_edge {} handle '<owned:{}>'", chain, held.owner_token)],
+        Some(chain) => vec![format!(
+            "nft delete rule inet azazel_edge {} handle '<owned:{}>'",
+            chain, held.owner_token
+        )],
         None => Vec::new(),
     }
 }
@@ -842,14 +1012,20 @@ fn held_safety(block: &Value, held: &ReleaseTask) -> Value {
     let mut block = block.clone();
     let strength = match (held.limit_rate_kbytes, held.limit_burst_kbytes) {
         (r, b) if (r, b) == (safety::STRENGTH_STRICT.1, safety::STRENGTH_STRICT.2) => "strict",
-        (r, b) if (r, b) == (safety::STRENGTH_STANDARD.1, safety::STRENGTH_STANDARD.2) => "standard",
+        (r, b) if (r, b) == (safety::STRENGTH_STANDARD.1, safety::STRENGTH_STANDARD.2) => {
+            "standard"
+        }
         _ => "",
     };
     block["strength"] = json!(strength);
     block
 }
 
-fn maybe_enforce(ev: &NormalizedEvent, decision: &DefensiveDecision, cfg: &Config) -> EnforcementOutcome {
+fn maybe_enforce(
+    ev: &NormalizedEvent,
+    decision: &DefensiveDecision,
+    cfg: &Config,
+) -> EnforcementOutcome {
     maybe_enforce_with(ev, decision, cfg, &SystemApplier)
 }
 
@@ -857,7 +1033,11 @@ fn maybe_enforce(ev: &NormalizedEvent, decision: &DefensiveDecision, cfg: &Confi
 /// command and no clock: never isolate, a scopable target, and never a flow
 /// of the protected communications set. Evaluated in every mode, so a dry
 /// run shows what would really happen.
-fn static_safety_refusal(ev: &NormalizedEvent, action: &str, cfg: &Config) -> (Option<String>, Option<ProtectedMatch>) {
+fn static_safety_refusal(
+    ev: &NormalizedEvent,
+    action: &str,
+    cfg: &Config,
+) -> (Option<String>, Option<ProtectedMatch>) {
     let flow = match action {
         "isolate" => return (Some("isolate_not_automatic".to_string()), None),
         "throttle" => match flow_scope_checked(ev) {
@@ -866,8 +1046,15 @@ fn static_safety_refusal(ev: &NormalizedEvent, action: &str, cfg: &Config) -> (O
         },
         "redirect" => match flow_scope_checked(ev) {
             Ok(flow) if flow.protocol == "tcp" && nft_family(&flow.source_ip) == Some("ip") => flow,
-            Ok(flow) if flow.protocol != "tcp" => return (Some("redirect_target_ineligible:not_tcp".to_string()), None),
-            Ok(_) => return (Some("redirect_target_ineligible:not_ipv4_source".to_string()), None),
+            Ok(flow) if flow.protocol != "tcp" => {
+                return (Some("redirect_target_ineligible:not_tcp".to_string()), None)
+            }
+            Ok(_) => {
+                return (
+                    Some("redirect_target_ineligible:not_ipv4_source".to_string()),
+                    None,
+                )
+            }
             Err(reason) => return (Some(format!("redirect_target_ineligible:{reason}")), None),
         },
         _ => return (None, None),
@@ -875,11 +1062,20 @@ fn static_safety_refusal(ev: &NormalizedEvent, action: &str, cfg: &Config) -> (O
     // The protected set is matched against what the rule would act on: the
     // source, the destination and the port (0 for a protocol without one,
     // which then matches every destination entry).
-    let (Ok(source), Ok(destination)) = (flow.source_ip.parse::<std::net::IpAddr>(), flow.destination_ip.parse::<std::net::IpAddr>()) else {
+    let (Ok(source), Ok(destination)) = (
+        flow.source_ip.parse::<std::net::IpAddr>(),
+        flow.destination_ip.parse::<std::net::IpAddr>(),
+    ) else {
         return (Some("target_source_invalid".to_string()), None);
     };
-    match cfg.protected.matches(&source, Some(&destination), flow.destination_port) {
-        Some(found) => (Some(format!("protected_flow:{}:{}", found.role, found.name)), Some(found)),
+    match cfg
+        .protected
+        .matches(&source, Some(&destination), flow.destination_port)
+    {
+        Some(found) => (
+            Some(format!("protected_flow:{}:{}", found.role, found.name)),
+            Some(found),
+        ),
         None => (None, None),
     }
 }
@@ -887,19 +1083,38 @@ fn static_safety_refusal(ev: &NormalizedEvent, action: &str, cfg: &Config) -> (O
 /// Rules checked only when a restriction is about to be executed: the
 /// protected set is declared, the alert is recent, and for a redirect the
 /// decoy is separated (this boot's evidence) and reachable.
-fn execution_safety_refusal(ev: &NormalizedEvent, action: &str, decoy_port: u16, cfg: &Config, now: &LeaseNow) -> Result<f64, String> {
+fn execution_safety_refusal(
+    ev: &NormalizedEvent,
+    action: &str,
+    decoy_port: u16,
+    cfg: &Config,
+    now: &LeaseNow,
+) -> Result<f64, String> {
     cfg.protected.ready_for_execution()?;
     let event_epoch = safety::alert_freshness(&ev.ts, now.wall_epoch)?;
     if action == "redirect" {
         let (path, max_age) = match &cfg.redirect_policy {
-            Some(policy) => (policy.decoy_separation_evidence_path.as_str(), policy.decoy_evidence_max_age_sec),
+            Some(policy) => (
+                policy.decoy_separation_evidence_path.as_str(),
+                policy.decoy_evidence_max_age_sec,
+            ),
             None => ("", 0),
         };
-        safety::check_decoy_evidence(path, &cfg.decoy_evidence_owner, max_age, decoy_port, &cfg.defense_iface, now.wall_epoch, now.boot_id.as_deref().unwrap_or(""))?;
-        cfg.decoy_reachability.check(&cfg.defense_iface, decoy_port)?;
+        safety::check_decoy_evidence(
+            path,
+            &cfg.decoy_evidence_owner,
+            max_age,
+            decoy_port,
+            &cfg.defense_iface,
+            now.wall_epoch,
+            now.boot_id.as_deref().unwrap_or(""),
+        )?;
+        cfg.decoy_reachability
+            .check(&cfg.defense_iface, decoy_port)?;
         // Releasing a redirect ends the connections it redirected through
         // conntrack; without the tool a redirect could not be fully undone.
-        release::resolve_trusted_binary("conntrack").map_err(|_| "conntrack_unavailable".to_string())?;
+        release::resolve_trusted_binary("conntrack")
+            .map_err(|_| "conntrack_unavailable".to_string())?;
         // The redirect sets the conntrack mark: refused when anything else in
         // the ruleset uses it (Edge would overwrite it, or it ours).
         match release::foreign_ct_mark_use(&release::SystemReleaseCommandRunner) {
@@ -911,21 +1126,38 @@ fn execution_safety_refusal(ev: &NormalizedEvent, action: &str, decoy_port: u16,
     Ok(event_epoch)
 }
 
-fn maybe_enforce_with<A: Applier>(ev: &NormalizedEvent, decision: &DefensiveDecision, cfg: &Config, applier: &A) -> EnforcementOutcome {
+fn maybe_enforce_with<A: Applier>(
+    ev: &NormalizedEvent,
+    decision: &DefensiveDecision,
+    cfg: &Config,
+    applier: &A,
+) -> EnforcementOutcome {
     let trace_id = calc_trace_id(ev, decision);
     let (mut effective_decision, mut redirect_meta) = resolve_redirect_decision(ev, decision, cfg);
     let requested_action = effective_decision.action.clone();
-    let strength = if requested_action == "throttle" { strength_for(ev).0 } else { "" };
+    let strength = if requested_action == "throttle" {
+        strength_for(ev).0
+    } else {
+        ""
+    };
     let scope = match requested_action.as_str() {
-        "throttle" => flow_scope(ev).map(|f| format!("flow:{}", f.key())).unwrap_or_else(|| "unscoped".to_string()),
+        "throttle" => flow_scope(ev)
+            .map(|f| format!("flow:{}", f.key()))
+            .unwrap_or_else(|| "unscoped".to_string()),
         "redirect" => format!("source_and_port:{}:{}", ev.src_ip, ev.target_port),
         _ => "none".to_string(),
     };
     let (static_refusal, protected_match) = static_safety_refusal(ev, &requested_action, cfg);
     if let Some(reason) = &static_refusal {
         effective_decision.action = "notify".to_string();
-        effective_decision.policy_reason = format!("{}:safety_refused:{}", effective_decision.policy_reason, reason);
-        effective_decision.reason = format!("{}; {} not executed ({}), fallback=notify", effective_decision.reason, requested_action, reason);
+        effective_decision.policy_reason = format!(
+            "{}:safety_refused:{}",
+            effective_decision.policy_reason, reason
+        );
+        effective_decision.reason = format!(
+            "{}; {} not executed ({}), fallback=notify",
+            effective_decision.reason, requested_action, reason
+        );
     }
     let protected_status = cfg.protected.status();
     let safety_meta = |gate: &str, decoy: &str| {
@@ -949,10 +1181,24 @@ fn maybe_enforce_with<A: Applier>(ev: &NormalizedEvent, decision: &DefensiveDeci
     let release_task = match effective_decision.action.as_str() {
         "throttle" => flow_scope(ev).and_then(|flow| {
             let (_, rate, burst) = strength_for(ev);
-            build_flow_throttle_task(&trace_id, &flow, rate, burst, cfg.defense_action_ttl_sec, &now)
+            build_flow_throttle_task(
+                &trace_id,
+                &flow,
+                rate,
+                burst,
+                cfg.defense_action_ttl_sec,
+                &now,
+            )
         }),
         "redirect" => flow_scope(ev).and_then(|flow| {
-            release::build_flow_redirect_task(&trace_id, &flow, &cfg.defense_iface, selected_decoy_port, cfg.defense_action_ttl_sec, &now)
+            release::build_flow_redirect_task(
+                &trace_id,
+                &flow,
+                &cfg.defense_iface,
+                selected_decoy_port,
+                cfg.defense_action_ttl_sec,
+                &now,
+            )
         }),
         _ => None,
     };
@@ -966,7 +1212,10 @@ fn maybe_enforce_with<A: Applier>(ev: &NormalizedEvent, decision: &DefensiveDeci
 
     if plan.apply_commands.is_empty() {
         add_release_metadata(&mut redirect_meta, None, "not_applicable");
-        let gate = static_refusal.as_ref().map(|r| format!("refused:{}", r)).unwrap_or_else(|| "not_applicable".to_string());
+        let gate = static_refusal
+            .as_ref()
+            .map(|r| format!("refused:{}", r))
+            .unwrap_or_else(|| "not_applicable".to_string());
         // Observe-only outcomes (`disabled`, `dry_run`) keep the metadata
         // keys Nexus's intake accepts; a refusal's reason is in
         // policy_reason. `safety` is added only where enforcement acted.
@@ -988,42 +1237,75 @@ fn maybe_enforce_with<A: Applier>(ev: &NormalizedEvent, decision: &DefensiveDeci
         };
     }
 
-    let (allowed_by_policy, policy_gate_reason) = should_execute_action(&effective_decision.action, cfg);
+    let (allowed_by_policy, policy_gate_reason) =
+        should_execute_action(&effective_decision.action, cfg);
     if cfg.defense_dry_run || !allowed_by_policy {
         add_release_metadata(&mut redirect_meta, release_task.as_ref(), "planned_only");
         if !cfg.defense_dry_run {
             redirect_meta["safety"] = safety_meta("not_evaluated:not_executing", "not_evaluated");
         }
         return EnforcementOutcome {
-            mode: if cfg.defense_dry_run { "dry_run".to_string() } else { "policy_gated".to_string() },
+            mode: if cfg.defense_dry_run {
+                "dry_run".to_string()
+            } else {
+                "policy_gated".to_string()
+            },
             trace_id,
             selected_action: effective_decision.action.clone(),
             target: effective_decision.target.clone(),
-            policy_reason: format!("{}:{}", effective_decision.policy_reason, policy_gate_reason),
+            policy_reason: format!(
+                "{}:{}",
+                effective_decision.policy_reason, policy_gate_reason
+            ),
             command_plan: plan.apply_commands.clone(),
             rollback_plan: plan.rollback_commands.clone(),
             executed_count: 0,
             failed_count: 0,
             errors: Vec::new(),
-            rollback_hint: "set AZAZEL_DEFENSE_ENFORCE_LEVEL=full-auto or explicit high-impact approval policy".to_string(),
+            rollback_hint:
+                "set AZAZEL_DEFENSE_ENFORCE_LEVEL=full-auto or explicit high-impact approval policy"
+                    .to_string(),
             result: "planned_not_applied".to_string(),
             metadata: redirect_meta,
         };
     }
 
-    let decoy_state = |ok: bool| if effective_decision.action == "redirect" { if ok { "met" } else { "unmet" } } else { "not_applicable" };
-    let event_epoch = match execution_safety_refusal(ev, &effective_decision.action, selected_decoy_port, cfg, &now) {
+    let decoy_state = |ok: bool| {
+        if effective_decision.action == "redirect" {
+            if ok {
+                "met"
+            } else {
+                "unmet"
+            }
+        } else {
+            "not_applicable"
+        }
+    };
+    let event_epoch = match execution_safety_refusal(
+        ev,
+        &effective_decision.action,
+        selected_decoy_port,
+        cfg,
+        &now,
+    ) {
         Ok(at) => at,
         Err(reason) => {
             add_release_metadata(&mut redirect_meta, release_task.as_ref(), "planned_only");
-            let decoy = if reason.starts_with("decoy") { "unmet" } else { "not_evaluated" };
+            let decoy = if reason.starts_with("decoy") {
+                "unmet"
+            } else {
+                "not_evaluated"
+            };
             redirect_meta["safety"] = safety_meta(&format!("refused:{}", reason), decoy);
             return EnforcementOutcome {
                 mode: "policy_gated".to_string(),
                 trace_id,
                 selected_action: effective_decision.action.clone(),
                 target: effective_decision.target.clone(),
-                policy_reason: format!("{}:safety_gate:{}", effective_decision.policy_reason, reason),
+                policy_reason: format!(
+                    "{}:safety_gate:{}",
+                    effective_decision.policy_reason, reason
+                ),
                 command_plan: plan.apply_commands.clone(),
                 rollback_plan: plan.rollback_commands.clone(),
                 executed_count: 0,
@@ -1040,7 +1322,8 @@ fn maybe_enforce_with<A: Applier>(ev: &NormalizedEvent, decision: &DefensiveDeci
         Some(task) => task,
         None => {
             add_release_metadata(&mut redirect_meta, None, "ownership_unavailable");
-            redirect_meta["safety"] = safety_meta("refused:ownership_unavailable", decoy_state(true));
+            redirect_meta["safety"] =
+                safety_meta("refused:ownership_unavailable", decoy_state(true));
             return EnforcementOutcome {
                 mode: "release_guard_failed".to_string(),
                 trace_id,
@@ -1061,9 +1344,20 @@ fn maybe_enforce_with<A: Applier>(ev: &NormalizedEvent, decision: &DefensiveDeci
     task.event_epoch = Some(event_epoch);
     task.event_key = event_key(ev);
 
-    let admitted = match admit_release_task(&cfg.defense_release_ledger_path, &task, &legacy_trace_ids(ev), cfg.defense_action_ttl_sec, &now) {
+    let admitted = match admit_release_task(
+        &cfg.defense_release_ledger_path,
+        &task,
+        &legacy_trace_ids(ev),
+        cfg.defense_action_ttl_sec,
+        &now,
+    ) {
         Ok(Admission::Prepared(admitted)) => admitted,
-        Ok(Admission::Extended { task_id, due_epoch, extensions, held }) => {
+        Ok(Admission::Extended {
+            task_id,
+            due_epoch,
+            extensions,
+            held,
+        }) => {
             // The event reports the lease in force: its task, owner, expiry,
             // strength and rollback. The new alert is the merged tombstone.
             add_release_metadata(&mut redirect_meta, Some(&held), "merged");
@@ -1071,7 +1365,8 @@ fn maybe_enforce_with<A: Applier>(ev: &NormalizedEvent, decision: &DefensiveDeci
             redirect_meta["release_merged_task_id"] = json!(task.task_id);
             redirect_meta["release_due_epoch"] = json!(due_epoch);
             redirect_meta["release_extensions"] = json!(extensions);
-            redirect_meta["safety"] = held_safety(&safety_meta("passed:extended", decoy_state(true)), &held);
+            redirect_meta["safety"] =
+                held_safety(&safety_meta("passed:extended", decoy_state(true)), &held);
             return EnforcementOutcome {
                 mode: "enforced".to_string(),
                 trace_id,
@@ -1083,7 +1378,13 @@ fn maybe_enforce_with<A: Applier>(ev: &NormalizedEvent, decision: &DefensiveDeci
                 executed_count: 0,
                 failed_count: 0,
                 errors: Vec::new(),
-                rollback_hint: format!("held lease {} extended ({} of {}); release due at {:.0}", task_id, extensions, release::MAX_LEASE_EXTENSIONS, due_epoch),
+                rollback_hint: format!(
+                    "held lease {} extended ({} of {}); release due at {:.0}",
+                    task_id,
+                    extensions,
+                    release::MAX_LEASE_EXTENSIONS,
+                    due_epoch
+                ),
                 result: "extended".to_string(),
                 metadata: redirect_meta,
             };
@@ -1113,12 +1414,19 @@ fn maybe_enforce_with<A: Applier>(ev: &NormalizedEvent, decision: &DefensiveDeci
                 metadata: redirect_meta,
             };
         }
-        Ok(Admission::AlreadyHeld { task_id, due_epoch, held }) => {
+        Ok(Admission::AlreadyHeld {
+            task_id,
+            due_epoch,
+            held,
+        }) => {
             add_release_metadata(&mut redirect_meta, Some(&held), "merged");
             redirect_meta["release_extended_task_id"] = json!(task_id);
             redirect_meta["release_merged_task_id"] = json!(task.task_id);
             redirect_meta["release_due_epoch"] = json!(due_epoch);
-            redirect_meta["safety"] = held_safety(&safety_meta("passed:already_held", decoy_state(true)), &held);
+            redirect_meta["safety"] = held_safety(
+                &safety_meta("passed:already_held", decoy_state(true)),
+                &held,
+            );
             return EnforcementOutcome {
                 mode: "enforced".to_string(),
                 trace_id,
@@ -1130,14 +1438,18 @@ fn maybe_enforce_with<A: Applier>(ev: &NormalizedEvent, decision: &DefensiveDeci
                 executed_count: 0,
                 failed_count: 0,
                 errors: Vec::new(),
-                rollback_hint: format!("held lease {} already lasts until {:.0}; unchanged", task_id, due_epoch),
+                rollback_hint: format!(
+                    "held lease {} already lasts until {:.0}; unchanged",
+                    task_id, due_epoch
+                ),
                 result: "already_held".to_string(),
                 metadata: redirect_meta,
             };
         }
         Err(error) => {
             add_release_metadata(&mut redirect_meta, Some(&task), "prepare_failed");
-            redirect_meta["safety"] = safety_meta(&format!("refused:admission:{}", error), decoy_state(true));
+            redirect_meta["safety"] =
+                safety_meta(&format!("refused:admission:{}", error), decoy_state(true));
             return EnforcementOutcome {
                 mode: "release_guard_failed".to_string(),
                 trace_id,
@@ -1149,7 +1461,9 @@ fn maybe_enforce_with<A: Applier>(ev: &NormalizedEvent, decision: &DefensiveDeci
                 executed_count: 0,
                 failed_count: 0,
                 errors: vec![format!("release_schedule_prepare_failed:{}", error)],
-                rollback_hint: "disruptive action blocked because durable release intent could not be admitted".to_string(),
+                rollback_hint:
+                    "disruptive action blocked because durable release intent could not be admitted"
+                        .to_string(),
                 result: "planned_not_applied".to_string(),
                 metadata: redirect_meta,
             };
@@ -1189,7 +1503,11 @@ fn maybe_enforce_with<A: Applier>(ev: &NormalizedEvent, decision: &DefensiveDeci
         false
     };
     let ledger_state = if confirmed {
-        match activate_release_task(&cfg.defense_release_ledger_path, &admitted.task_id, now_epoch()) {
+        match activate_release_task(
+            &cfg.defense_release_ledger_path,
+            &admitted.task_id,
+            now_epoch(),
+        ) {
             Ok(_) => "active",
             Err(error) => {
                 errors.push(format!("release_schedule_activation_failed:{}", error));
@@ -1199,7 +1517,12 @@ fn maybe_enforce_with<A: Applier>(ev: &NormalizedEvent, decision: &DefensiveDeci
     } else {
         // Not confirmed: release at once (the sweep deletes whatever owned
         // state exists and verifies absence), never left to its TTL.
-        match abandon_release_task(&cfg.defense_release_ledger_path, &admitted.task_id, "apply_unconfirmed", &LeaseNow::read(now_epoch())) {
+        match abandon_release_task(
+            &cfg.defense_release_ledger_path,
+            &admitted.task_id,
+            "apply_unconfirmed",
+            &LeaseNow::read(now_epoch()),
+        ) {
             Ok(_) => "uncertain_release_scheduled",
             Err(error) => {
                 errors.push(format!("release_schedule_abandon_failed:{}", error));
@@ -1242,7 +1565,11 @@ fn maybe_enforce_with<A: Applier>(ev: &NormalizedEvent, decision: &DefensiveDeci
     }
 }
 
-fn resolve_redirect_decision(ev: &NormalizedEvent, decision: &DefensiveDecision, cfg: &Config) -> (DefensiveDecision, Value) {
+fn resolve_redirect_decision(
+    ev: &NormalizedEvent,
+    decision: &DefensiveDecision,
+    cfg: &Config,
+) -> (DefensiveDecision, Value) {
     let mut metadata = json!({
         "original_dst_port": ev.target_port,
         "selected_decoy_port": Value::Null,
@@ -1263,7 +1590,10 @@ fn resolve_redirect_decision(ev: &NormalizedEvent, decision: &DefensiveDecision,
                 let mut adjusted = decision.clone();
                 adjusted.action = "notify".to_string();
                 adjusted.policy_reason = format!("{}:policy_disabled", decision.policy_reason);
-                adjusted.reason = format!("{}; redirect policy disabled, fallback=notify", decision.reason);
+                adjusted.reason = format!(
+                    "{}; redirect policy disabled, fallback=notify",
+                    decision.reason
+                );
                 return (adjusted, metadata);
             }
             if let Some(mapped) = policy.prepared_ports.get(&ev.target_port) {
@@ -1289,15 +1619,28 @@ fn resolve_redirect_decision(ev: &NormalizedEvent, decision: &DefensiveDecision,
             });
             let mut adjusted = decision.clone();
             adjusted.action = fallback.clone();
-            adjusted.policy_reason = format!("{}:{}", decision.policy_reason, metadata["fallback_reason"].as_str().unwrap_or("unsupported_port"));
-            adjusted.reason = format!("{}; unsupported port={} fallback={}", decision.reason, ev.target_port, fallback);
+            adjusted.policy_reason = format!(
+                "{}:{}",
+                decision.policy_reason,
+                metadata["fallback_reason"]
+                    .as_str()
+                    .unwrap_or("unsupported_port")
+            );
+            adjusted.reason = format!(
+                "{}; unsupported port={} fallback={}",
+                decision.reason, ev.target_port, fallback
+            );
             return (adjusted, metadata);
         }
         None => {
-            if cfg.redirect_policy_source.starts_with("env_honeypot_fallback") {
+            if cfg
+                .redirect_policy_source
+                .starts_with("env_honeypot_fallback")
+            {
                 metadata["selected_decoy_port"] = json!(cfg.defense_honeypot_port);
                 metadata["redirect_mapping_matched"] = json!(true);
-                metadata["fallback_reason"] = json!("no_redirect_policy_file_env_honeypot_fallback");
+                metadata["fallback_reason"] =
+                    json!("no_redirect_policy_file_env_honeypot_fallback");
                 return (decision.clone(), metadata);
             }
             metadata["unsupported_port_fallback"] = json!("notify");
@@ -1305,7 +1648,10 @@ fn resolve_redirect_decision(ev: &NormalizedEvent, decision: &DefensiveDecision,
             let mut adjusted = decision.clone();
             adjusted.action = "notify".to_string();
             adjusted.policy_reason = format!("{}:invalid_redirect_policy", decision.policy_reason);
-            adjusted.reason = format!("{}; redirect policy invalid, fallback=notify", decision.reason);
+            adjusted.reason = format!(
+                "{}; redirect policy invalid, fallback=notify",
+                decision.reason
+            );
             (adjusted, metadata)
         }
     }
@@ -1405,7 +1751,9 @@ fn forward_stats_line(counts: ForwardCounts, since: u64) -> String {
 }
 
 fn delivered_counts() -> Option<ForwardCounts> {
-    *FORWARD_STATS_DELIVERED.lock().unwrap_or_else(|e| e.into_inner())
+    *FORWARD_STATS_DELIVERED
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
 }
 
 /// A report is due when the receiver has not taken these counts yet, or took
@@ -1427,12 +1775,18 @@ struct ForwardReporter {
 
 impl ForwardReporter {
     fn new() -> Self {
-        ForwardReporter { last_check: None, last_queued: None }
+        ForwardReporter {
+            last_check: None,
+            last_queued: None,
+        }
     }
 
     /// `queue` queues one report and says whether it did.
     fn tick(&mut self, now: Instant, queue: impl FnOnce() -> bool) {
-        if self.last_check.map_or(false, |c| now.duration_since(c) < FORWARD_STATS_INTERVAL) {
+        if self
+            .last_check
+            .map_or(false, |c| now.duration_since(c) < FORWARD_STATS_INTERVAL)
+        {
             return;
         }
         self.last_check = Some(now);
@@ -1480,11 +1834,15 @@ fn send_to_ai_socket(socket_path: &str, value: &Value) {
     undelivered::begin();
     match ai_forwarder(socket_path).try_send(Forward::Line(format!("{}\n", value))) {
         Ok(()) => {}
-        Err(TrySendError::Full(Forward::Line(line))) | Err(TrySendError::Disconnected(Forward::Line(line))) => {
+        Err(TrySendError::Full(Forward::Line(line)))
+        | Err(TrySendError::Disconnected(Forward::Line(line))) => {
             undelivered::record(&line);
             let dropped = AI_FORWARD_DROPPED.fetch_add(1, Ordering::Relaxed) + 1;
             if dropped == 1 || dropped % 1000 == 0 {
-                eprintln!("ai socket forward queue full; {} event(s) dropped so far", dropped);
+                eprintln!(
+                    "ai socket forward queue full; {} event(s) dropped so far",
+                    dropped
+                );
             }
         }
         Err(_) => {
@@ -1529,7 +1887,10 @@ fn forward_ai_lines(socket_path: &str, receiver: Receiver<Forward>) {
                     undelivered::record(&line);
                     let failed = AI_FORWARD_FAILED.fetch_add(1, Ordering::Relaxed) + 1;
                     if failed == 1 || failed % 1000 == 0 {
-                        eprintln!("ai socket forward failed; {} event(s) not delivered so far", failed);
+                        eprintln!(
+                            "ai socket forward failed; {} event(s) not delivered so far",
+                            failed
+                        );
                     }
                 }
             }
@@ -1542,8 +1903,9 @@ fn forward_ai_lines(socket_path: &str, receiver: Receiver<Forward>) {
                 // A report that does not arrive is not counted; the next one
                 // is due because the delivered counts stay behind.
                 if deliver(socket_path, &forward_stats_line(counts, process_start())).is_ok() {
-                    *FORWARD_STATS_DELIVERED.lock().unwrap_or_else(|e| e.into_inner()) =
-                        Some(counts);
+                    *FORWARD_STATS_DELIVERED
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner()) = Some(counts);
                 }
             }
         }
@@ -1554,7 +1916,12 @@ fn forward_ai_lines(socket_path: &str, receiver: Receiver<Forward>) {
 /// the AI socket. The AI agent (py/azazel_edge_ai/agent.py) records P0
 /// decisions from it for the P0 alert queue (Edge#414 SO-03), so its shape is
 /// pinned by tests/fixtures/rust_core_event_v1.json on both sides.
-fn core_event(normalized: &NormalizedEvent, decision: &DefensiveDecision, enforcement: &EnforcementOutcome, cfg: &Config) -> Value {
+fn core_event(
+    normalized: &NormalizedEvent,
+    decision: &DefensiveDecision,
+    enforcement: &EnforcementOutcome,
+    cfg: &Config,
+) -> Value {
     json!({
         "normalized": normalized,
         "defense": decision,
@@ -1567,9 +1934,13 @@ fn core_event(normalized: &NormalizedEvent, decision: &DefensiveDecision, enforc
 
 /// Decide one EVE record the ingress reader admitted.
 fn process_value(cfg: &Config, parsed: &Value) {
-    let _=process_value_with_span(cfg,parsed,None);
+    let _ = process_value_with_span(cfg, parsed, None);
 }
-fn process_value_with_span(cfg:&Config,parsed:&Value,span:Option<ingress::IngressSpan<'_>>)->bool {
+fn process_value_with_span(
+    cfg: &Config,
+    parsed: &Value,
+    span: Option<ingress::IngressSpan<'_>>,
+) -> bool {
     let normalized = match build_normalized_event(parsed) {
         Some(ev) => ev,
         None => return false,
@@ -1579,8 +1950,11 @@ fn process_value_with_span(cfg:&Config,parsed:&Value,span:Option<ingress::Ingres
     let enforcement = maybe_enforce(&normalized, &decision, cfg);
     let mut event = core_event(&normalized, &decision, &enforcement, cfg);
     gateway::tag(&mut event);
-    if let Some(span)=span {live_origin::record_with_span(&event,span);}
-    else {live_origin::record("decision_execution", &event);}
+    if let Some(span) = span {
+        live_origin::record_with_span(&event, span);
+    } else {
+        live_origin::record("decision_execution", &event);
+    }
     if enforcement_evidence_due(&enforcement, cfg) {
         spool_enforcement_evidence(cfg, &event);
     }
@@ -1597,7 +1971,10 @@ fn process_value_with_span(cfg:&Config,parsed:&Value,span:Option<ingress::Ingres
 }
 
 fn process_release_events(cfg: &Config) {
-    match process_due_releases(&cfg.defense_release_ledger_path, &LeaseNow::read(now_epoch())) {
+    match process_due_releases(
+        &cfg.defense_release_ledger_path,
+        &LeaseNow::read(now_epoch()),
+    ) {
         Ok(outcomes) => {
             for outcome in outcomes {
                 let event = json!({
@@ -1618,12 +1995,15 @@ fn process_release_events(cfg: &Config) {
                     StdoutMode::Full => println!("{}", event),
                     // A release names its target; the summary keeps only that
                     // one happened and Edge's posture.
-                    StdoutMode::Summary => println!("{}", json!({
-                        "summary": true,
-                        "source": "release_ledger",
-                        "pipeline": "rust_release_engine_v1",
-                        "enforcement_status": enforcement_status(cfg),
-                    })),
+                    StdoutMode::Summary => println!(
+                        "{}",
+                        json!({
+                            "summary": true,
+                            "source": "release_ledger",
+                            "pipeline": "rust_release_engine_v1",
+                            "enforcement_status": enforcement_status(cfg),
+                        })
+                    ),
                     StdoutMode::Off => {}
                 }
             }
@@ -1655,7 +2035,9 @@ static EVIDENCE_SEQ: AtomicU64 = AtomicU64::new(0);
 fn enforcement_evidence_due(outcome: &EnforcementOutcome, cfg: &Config) -> bool {
     matches!(outcome.mode.as_str(), "enforced" | "release_guard_failed")
         || outcome.policy_reason.contains(":safety_gate:")
-        || (cfg.defense_enforce && !cfg.defense_dry_run && outcome.policy_reason.contains(":safety_refused:"))
+        || (cfg.defense_enforce
+            && !cfg.defense_dry_run
+            && outcome.policy_reason.contains(":safety_refused:"))
 }
 
 /// Numbering, the size check, the rotation and the append are one critical
@@ -1667,18 +2049,28 @@ static EVIDENCE_LOCK: Mutex<()> = Mutex::new(());
 fn spool_enforcement_evidence(cfg: &Config, event: &Value) {
     let path = enforcement_evidence_path(cfg);
     if let Err(error) = append_evidence(&path, event, ENFORCEMENT_EVIDENCE_CAP_BYTES) {
-        eprintln!("enforcement evidence spool write failed ({}): {}", path.display(), error);
+        eprintln!(
+            "enforcement evidence spool write failed ({}): {}",
+            path.display(),
+            error
+        );
     }
 }
 
 fn append_evidence(path: &Path, event: &Value, cap_bytes: u64) -> std::io::Result<u64> {
     use std::os::unix::fs::OpenOptionsExt;
     let _guard = EVIDENCE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
     fs::create_dir_all(parent)?;
     if let Ok(meta) = fs::symlink_metadata(path) {
         if meta.file_type().is_symlink() {
-            return Err(std::io::Error::new(std::io::ErrorKind::Other, "evidence spool path is a symlink"));
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::Other,
+                "evidence spool path is a symlink",
+            ));
         }
         if meta.len() >= cap_bytes {
             let mut rotated = path.as_os_str().to_owned();
@@ -1692,8 +2084,10 @@ fn append_evidence(path: &Path, event: &Value, cap_bytes: u64) -> std::io::Resul
     let mut record = event.clone();
     // A per-run sequence: a gap, or a first number above 1 after a rotation,
     // shows what the cap dropped.
-    record["evidence_spool"] = json!({"seq": seq, "since": process_start(), "cap_bytes": cap_bytes});
-    let mut line = serde_json::to_vec(&record).map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
+    record["evidence_spool"] =
+        json!({"seq": seq, "since": process_start(), "cap_bytes": cap_bytes});
+    let mut line = serde_json::to_vec(&record)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
     line.push(b'\n');
     let created = !path.exists();
     let mut file = OpenOptions::new()
@@ -1715,7 +2109,10 @@ fn append_evidence(path: &Path, event: &Value, cap_bytes: u64) -> std::io::Resul
 /// shape. No setting of its own: it follows `AZAZEL_NORMALIZED_EVENT_LOG`.
 fn ingress_audit_log_path(cfg: &Config) -> String {
     match Path::new(&cfg.normalized_log_path).parent() {
-        Some(dir) if !dir.as_os_str().is_empty() => dir.join("ingress-audit.jsonl").to_string_lossy().into_owned(),
+        Some(dir) if !dir.as_os_str().is_empty() => dir
+            .join("ingress-audit.jsonl")
+            .to_string_lossy()
+            .into_owned(),
         _ => "ingress-audit.jsonl".to_string(),
     }
 }
@@ -1787,7 +2184,8 @@ fn queue_ai_line(socket_path: &str, line: String) {
     undelivered::begin();
     match ai_forwarder(socket_path).try_send(Forward::Line(line)) {
         Ok(()) => {}
-        Err(TrySendError::Full(Forward::Line(line))) | Err(TrySendError::Disconnected(Forward::Line(line))) => {
+        Err(TrySendError::Full(Forward::Line(line)))
+        | Err(TrySendError::Disconnected(Forward::Line(line))) => {
             undelivered::record(&line);
             AI_FORWARD_DROPPED.fetch_add(1, Ordering::Relaxed);
         }
@@ -1821,7 +2219,11 @@ fn drain_ai_forward(sender: &SyncSender<Forward>, wait: Duration) -> bool {
 /// audit file and console as every other summary, once: the reader refuses a
 /// second flush. `forward` receives each one for the AI socket. Returns how
 /// many were written. Nothing here reads, sheds or decides.
-fn shutdown_ingress(cfg: &Config, ingress: &mut IngressReader, forward: &mut dyn FnMut(&Value)) -> usize {
+fn shutdown_ingress(
+    cfg: &Config,
+    ingress: &mut IngressReader,
+    forward: &mut dyn FnMut(&Value),
+) -> usize {
     let records = ingress.shutdown_records(Instant::now(), now_epoch());
     for record in &records {
         write_ingress_record(cfg, record);
@@ -1832,8 +2234,15 @@ fn shutdown_ingress(cfg: &Config, ingress: &mut IngressReader, forward: &mut dyn
 
 fn write_ingress_record(cfg: &Config, record: &Value) {
     let path = ingress_audit_log_path(cfg);
-    if let Err(error) = append_audit_record(Path::new(&path), record, IngressLimits::DECLARED.audit_log_cap_bytes) {
-        eprintln!("ingress audit write failed ({}): {}: {}", path, error, record);
+    if let Err(error) = append_audit_record(
+        Path::new(&path),
+        record,
+        IngressLimits::DECLARED.audit_log_cap_bytes,
+    ) {
+        eprintln!(
+            "ingress audit write failed ({}): {}: {}",
+            path, error, record
+        );
     }
     match cfg.event_stdout {
         StdoutMode::Full | StdoutMode::Summary => println!("{}", record),
@@ -1846,9 +2255,14 @@ fn write_ingress_record(cfg: &Config, record: &Value) {
 /// thread (`spawn_release_sweeper`), so neither an alert backlog nor an
 /// apply command waiting on its time bound holds a release back.
 fn poll_iteration(cfg: &Config, ingress: &mut IngressReader) -> PollReport {
-    let report=if live_origin::ingress_session().is_some() {
-        ingress.poll_with_span(Path::new(&cfg.eve_path),Instant::now(),|v,span|process_value_with_span(cfg,v,Some(span)))
-    } else {ingress.poll(Path::new(&cfg.eve_path),Instant::now(),|v|process_value(cfg,v))};
+    // One closure per line: tests/test_mio_cognitive_plane_authority_v1.py
+    // reads this call's shape from the source.
+    #[rustfmt::skip]
+    let report = if live_origin::ingress_session().is_some() {
+        ingress.poll_with_span(Path::new(&cfg.eve_path), Instant::now(), |v, span| process_value_with_span(cfg, v, Some(span)))
+    } else {
+        ingress.poll(Path::new(&cfg.eve_path), Instant::now(), |v| process_value(cfg, v))
+    };
     for record in ingress.audit_records(Instant::now(), now_epoch()) {
         emit_ingress_record(cfg, &record);
     }
@@ -1885,7 +2299,9 @@ fn capacity_notice(cfg: &Config, last_state: &mut String, last_notice: &mut Opti
         return;
     };
     let state = capacity["state"].as_str().unwrap_or("ok").to_string();
-    let due = state != "ok" && (state != *last_state || last_notice.map_or(true, |at| at.elapsed() >= CAPACITY_NOTICE_INTERVAL));
+    let due = state != "ok"
+        && (state != *last_state
+            || last_notice.map_or(true, |at| at.elapsed() >= CAPACITY_NOTICE_INTERVAL));
     if due {
         let event = json!({
             "release_ledger_capacity": capacity,
@@ -1901,7 +2317,6 @@ fn capacity_notice(cfg: &Config, last_state: &mut String, last_notice: &mut Opti
     }
     *last_state = state;
 }
-
 
 // -- the health and version contract Nexus consumes (Edge#424) -------------
 //
@@ -2008,12 +2423,18 @@ fn health_report(cfg: &Config) -> Value {
 fn capture_origin_once<R: std::io::Read, W: Write>(reader: R, mut writer: W) -> Result<(), String> {
     use std::io::Read;
     let mut bytes = Vec::new();
-    reader.take(65537).read_to_end(&mut bytes).map_err(|_| "origin read")?;
+    reader
+        .take(65537)
+        .read_to_end(&mut bytes)
+        .map_err(|_| "origin read")?;
     if bytes.len() > 65536 || !bytes.ends_with(b"\n") || bytes[..bytes.len() - 1].contains(&b'\n') {
         return Err("origin framing".into());
     }
     let parsed: Value = serde_json::from_slice(&bytes).map_err(|_| "origin JSON")?;
-    let event_type = parsed.get("event_type").and_then(Value::as_str).ok_or("origin event type")?;
+    let event_type = parsed
+        .get("event_type")
+        .and_then(Value::as_str)
+        .ok_or("origin event type")?;
     let event = match build_normalized_event(&parsed) {
         None if event_type != "alert" => Value::Null,
         None => return Err("origin malformed alert".into()),
@@ -2045,8 +2466,12 @@ fn capture_origin_once<R: std::io::Read, W: Write>(reader: R, mut writer: W) -> 
 fn run_gateway_core(mut cfg: Config) -> std::io::Result<()> {
     use std::os::unix::fs::FileExt;
 
-    if cfg.defense_enforce || !cfg.defense_dry_run || cfg.defense_allow_high_impact_auto
-        || cfg.defense_enforce_level != "advisory" || cfg.from_start || !cfg.forward_ai
+    if cfg.defense_enforce
+        || !cfg.defense_dry_run
+        || cfg.defense_allow_high_impact_auto
+        || cfg.defense_enforce_level != "advisory"
+        || cfg.from_start
+        || !cfg.forward_ai
     {
         return Err(std::io::Error::other("gateway Core posture refused"));
     }
@@ -2065,7 +2490,10 @@ fn run_gateway_core(mut cfg: Config) -> std::io::Result<()> {
     stop_signal::install();
     gateway::notify_ready()?;
     process_start();
-    undelivered::start(std::path::PathBuf::from(&cfg.undelivered_spool_path), cfg.undelivered_spool_cap_bytes);
+    undelivered::start(
+        std::path::PathBuf::from(&cfg.undelivered_spool_path),
+        cfg.undelivered_spool_cap_bytes,
+    );
     let mut reporter = ForwardReporter::new();
 
     // Gateway observation never enters the legacy release-maintenance path.
@@ -2110,9 +2538,16 @@ fn main() {
     // First application operation: before config, subcommands, state or threads.
     let (origin_args, native_profile) = match confinement::enter(&raw_args) {
         Ok(value) => value,
-        Err(error) => { eprintln!("{}", error); std::process::exit(3); }
+        Err(error) => {
+            eprintln!("{}", error);
+            std::process::exit(3);
+        }
     };
-    if origin_args.iter().skip(1).any(|arg| arg == "--gateway-source" || arg == "--gateway-core") {
+    if origin_args
+        .iter()
+        .skip(1)
+        .any(|arg| arg == "--gateway-source" || arg == "--gateway-core")
+    {
         #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
         let result = match origin_args.as_slice() {
             [_, mode] if mode == "--gateway-source" => gateway::run_source(),
@@ -2120,7 +2555,9 @@ fn main() {
             _ => Err(std::io::Error::other("unexpected gateway arguments")),
         };
         #[cfg(not(all(target_os = "linux", target_pointer_width = "64")))]
-        let result: std::io::Result<()> = Err(std::io::Error::other("gateway operation requires 64-bit Linux"));
+        let result: std::io::Result<()> = Err(std::io::Error::other(
+            "gateway operation requires 64-bit Linux",
+        ));
         if let Err(error) = result {
             eprintln!("gateway operation refused or withdrawn: {error}");
             std::process::exit(2);
@@ -2138,7 +2575,10 @@ fn main() {
     }
     let (daemon_args, inherited_instance) = match instance::arguments(&origin_args) {
         Ok(value) => value,
-        Err(error) => { eprintln!("{}", error); std::process::exit(3); }
+        Err(error) => {
+            eprintln!("{}", error);
+            std::process::exit(3);
+        }
     };
     let cfg = load_config();
 
@@ -2188,9 +2628,15 @@ fn main() {
         return;
     }
 
-    let _instance = match instance::InstanceGuard::acquire(&cfg.defense_release_ledger_path, inherited_instance) {
+    let _instance = match instance::InstanceGuard::acquire(
+        &cfg.defense_release_ledger_path,
+        inherited_instance,
+    ) {
         Ok(guard) => guard,
-        Err(error) => { eprintln!("{}", error); std::process::exit(3); }
+        Err(error) => {
+            eprintln!("{}", error);
+            std::process::exit(3);
+        }
     };
     if let Err(error) = live_origin::install(&daemon_args) {
         eprintln!("{}", error);
@@ -2201,8 +2647,12 @@ fn main() {
         let _ = fs::create_dir_all(parent);
     }
 
-    let startup_metadata=if cfg.from_start {None} else {fs::metadata(&cfg.eve_path).ok()};
-    let offset=startup_metadata.as_ref().map(|m|m.len()).unwrap_or(0);
+    let startup_metadata = if cfg.from_start {
+        None
+    } else {
+        fs::metadata(&cfg.eve_path).ok()
+    };
+    let offset = startup_metadata.as_ref().map(|m| m.len()).unwrap_or(0);
 
     eprintln!(
         "azazel-edge-core started: eve_path={}, ai_socket={}, from_start={}, poll_ms={}, defense_enforce={}, defense_dry_run={}, defense_enforce_level={}, high_impact_auto={}, defense_iface={}, honeypot_port={}, release_ledger={}, ingress_non_alert_per_sec={}, ingress_alerts_per_poll={}",
@@ -2248,12 +2698,19 @@ fn main() {
     process_release_events(&cfg);
     process_start();
     if cfg.forward_ai {
-        undelivered::start(std::path::PathBuf::from(&cfg.undelivered_spool_path), cfg.undelivered_spool_cap_bytes);
+        undelivered::start(
+            std::path::PathBuf::from(&cfg.undelivered_spool_path),
+            cfg.undelivered_spool_cap_bytes,
+        );
     }
     let mut reporter = ForwardReporter::new();
     let mut ingress = IngressReader::new(offset, IngressLimits::DECLARED);
-    if let Some(session)=live_origin::ingress_session() {ingress.enable_finite(session,startup_metadata.as_ref());}
-    if live_origin::load_cost_enabled() {ingress.enable_cost();}
+    if let Some(session) = live_origin::ingress_session() {
+        ingress.enable_finite(session, startup_metadata.as_ref());
+    }
+    if live_origin::load_cost_enabled() {
+        ingress.enable_cost();
+    }
     stop_signal::install();
     let sweeper = spawn_release_sweeper(cfg.clone(), stop_signal::requested);
     while !stop_signal::requested() {
@@ -2265,7 +2722,11 @@ fn main() {
         // next one follows at once, so alerts are read at the Core's capacity
         // and still with a release sweep between every bounded poll.
         if !report.budget_exhausted() {
-            sleep_unless_stopped(Duration::from_millis(cfg.poll_ms), STOP_CHECK_SLICE, &stop_signal::requested);
+            sleep_unless_stopped(
+                Duration::from_millis(cfg.poll_ms),
+                STOP_CHECK_SLICE,
+                &stop_signal::requested,
+            );
         }
     }
     let written = shutdown_ingress(&cfg, &mut ingress, &mut |record| {
@@ -2275,8 +2736,12 @@ fn main() {
             }
         }
     });
-    if cfg.forward_ai && !drain_ai_forward(ai_forwarder(&cfg.ai_socket_path), SHUTDOWN_FORWARD_WAIT) {
-        eprintln!("shutdown: the AI socket forward did not finish within {:?}", SHUTDOWN_FORWARD_WAIT);
+    if cfg.forward_ai && !drain_ai_forward(ai_forwarder(&cfg.ai_socket_path), SHUTDOWN_FORWARD_WAIT)
+    {
+        eprintln!(
+            "shutdown: the AI socket forward did not finish within {:?}",
+            SHUTDOWN_FORWARD_WAIT
+        );
     }
     if cfg.forward_ai {
         // What is still on its way is counted unconfirmed by the spool.
@@ -2285,9 +2750,15 @@ fn main() {
         }
     }
     let _ = sweeper.join();
-    if live_origin::ingress_session().is_some() {live_origin::finish_with_cost(ingress.finite_snapshot(),ingress.cost_snapshot());}
-    else {live_origin::finish();}
-    eprintln!("azazel-edge-core stopping: {} ingress summary record(s) written for the last interval", written);
+    if live_origin::ingress_session().is_some() {
+        live_origin::finish_with_cost(ingress.finite_snapshot(), ingress.cost_snapshot());
+    } else {
+        live_origin::finish();
+    }
+    eprintln!(
+        "azazel-edge-core stopping: {} ingress summary record(s) written for the last interval",
+        written
+    );
 }
 
 /// SIGTERM (systemd's stop) and SIGINT end the main loop after the current
@@ -2338,7 +2809,11 @@ mod tests {
         for argv in [
             vec!["touch".to_string(), marker.display().to_string()],
             vec!["/usr/bin/touch".to_string(), marker.display().to_string()],
-            vec!["./nft".to_string(), "list".to_string(), "ruleset".to_string()],
+            vec![
+                "./nft".to_string(),
+                "list".to_string(),
+                "ruleset".to_string(),
+            ],
         ] {
             let err = run_command(&argv).expect_err("must be refused");
             assert!(err.starts_with("command exec error: "), "{err}");
@@ -2365,8 +2840,16 @@ mod tests {
             }
         }
         // isolate has no apply plan at all: no automatic path can execute it.
-        let isolate = DefensiveDecision { action: "isolate".to_string(), reason: "t".to_string(), policy_reason: "t".to_string(), delay_ms: 0, target: ev.src_ip.clone() };
-        assert!(build_enforcement_plan(&ev, &isolate, "eth0", 2222).apply_argv.is_empty());
+        let isolate = DefensiveDecision {
+            action: "isolate".to_string(),
+            reason: "t".to_string(),
+            policy_reason: "t".to_string(),
+            delay_ms: 0,
+            target: ev.src_ip.clone(),
+        };
+        assert!(build_enforcement_plan(&ev, &isolate, "eth0", 2222)
+            .apply_argv
+            .is_empty());
     }
 
     fn sample_event() -> NormalizedEvent {
@@ -2404,8 +2887,14 @@ mod tests {
         for n in 0..(AI_FORWARD_QUEUE + 4096) {
             send_to_ai_socket(&socket, &json!({"n": n}));
         }
-        assert!(started.elapsed() < Duration::from_secs(5), "the caller waited on the receiver");
-        assert!(AI_FORWARD_DROPPED.load(Ordering::Relaxed) > 0, "nothing was dropped and counted");
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "the caller waited on the receiver"
+        );
+        assert!(
+            AI_FORWARD_DROPPED.load(Ordering::Relaxed) > 0,
+            "nothing was dropped and counted"
+        );
         let _ = fs::remove_file(&path);
     }
 
@@ -2434,19 +2923,28 @@ mod tests {
         let n = AI_FORWARD_QUEUE + 8192;
         let started = Instant::now();
         for i in 0..n {
-            process_value(&cfg, &json!({
-                "event_type": "alert",
-                "timestamp": format!("2026-01-01T00:00:00.{:06}+0000", i),
-                "src_ip": "192.0.2.7",
-                "dest_ip": "192.0.2.1",
-                "dest_port": 22,
-                "proto": "TCP",
-                "alert": {"signature_id": 9_300_000 + i as u64, "signature": "wedged", "category": "test", "severity": 1 + (i % 3) as u64},
-            }));
+            process_value(
+                &cfg,
+                &json!({
+                    "event_type": "alert",
+                    "timestamp": format!("2026-01-01T00:00:00.{:06}+0000", i),
+                    "src_ip": "192.0.2.7",
+                    "dest_ip": "192.0.2.1",
+                    "dest_port": 22,
+                    "proto": "TCP",
+                    "alert": {"signature_id": 9_300_000 + i as u64, "signature": "wedged", "category": "test", "severity": 1 + (i % 3) as u64},
+                }),
+            );
         }
-        assert!(started.elapsed() < Duration::from_secs(10), "deciding waited on the receiver");
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "deciding waited on the receiver"
+        );
         let text = fs::read_to_string(&log).expect("normalized log");
-        let lines: Vec<Value> = text.lines().map(|l| serde_json::from_str(l).expect("json")).collect();
+        let lines: Vec<Value> = text
+            .lines()
+            .map(|l| serde_json::from_str(l).expect("json"))
+            .collect();
         assert_eq!(lines.len(), n);
         assert!(lines.iter().all(|v| v["enforcement"]["mode"] == "dry_run"));
         let _ = fs::remove_file(&path);
@@ -2455,7 +2953,9 @@ mod tests {
 
     fn shape(value: &Value) -> Value {
         match value {
-            Value::Object(map) => Value::Object(map.iter().map(|(k, v)| (k.clone(), shape(v))).collect()),
+            Value::Object(map) => {
+                Value::Object(map.iter().map(|(k, v)| (k.clone(), shape(v))).collect())
+            }
             Value::Array(_) => json!("array"),
             Value::String(_) => json!("string"),
             Value::Number(_) => json!("number"),
@@ -2468,9 +2968,16 @@ mod tests {
     /// Python side is tested against (tests/fixtures/rust_core_event_v1.json).
     #[test]
     fn the_core_event_has_the_shape_the_agent_is_tested_against() {
-        let fixture: Value = serde_json::from_str(include_str!("../../../tests/fixtures/rust_core_event_v1.json")).expect("fixture");
+        let fixture: Value = serde_json::from_str(include_str!(
+            "../../../tests/fixtures/rust_core_event_v1.json"
+        ))
+        .expect("fixture");
         let mut cfg = sample_cfg();
-        cfg.redirect_policy = load_redirect_policy(concat!(env!("CARGO_MANIFEST_DIR"), "/../../config/redirect_policy.yaml")).expect("policy");
+        cfg.redirect_policy = load_redirect_policy(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../config/redirect_policy.yaml"
+        ))
+        .expect("policy");
         cfg.redirect_policy_source = "file:config/redirect_policy.yaml".to_string();
         let mut ev = sample_event();
         ev.severity = 2;
@@ -2488,13 +2995,14 @@ mod tests {
 
     #[test]
     fn undeliverable_lines_are_counted_not_silently_dropped() {
-        let path = std::env::temp_dir()
-            .join(format!("az-edge-absent-{}.sock", std::process::id()));
+        let path = std::env::temp_dir().join(format!("az-edge-absent-{}.sock", std::process::id()));
         let _ = fs::remove_file(&path);
         let before = AI_FORWARD_FAILED.load(Ordering::Relaxed);
         let (sender, receiver) = sync_channel::<Forward>(4);
         for n in 0..3 {
-            sender.send(Forward::Line(format!("{{\"n\":{}}}\n", n))).expect("queue");
+            sender
+                .send(Forward::Line(format!("{{\"n\":{}}}\n", n)))
+                .expect("queue");
         }
         drop(sender);
         forward_ai_lines(&path.to_string_lossy(), receiver);
@@ -2510,7 +3018,11 @@ mod tests {
 
     #[test]
     fn forward_stats_line_is_one_closed_shape_line() {
-        let counts = ForwardCounts { dropped: 460, failed: 7, sent: u64::MAX };
+        let counts = ForwardCounts {
+            dropped: 460,
+            failed: 7,
+            sent: u64::MAX,
+        };
         let line = forward_stats_line(counts, 1_790_000_000);
         assert!(line.ends_with('\n') && line.matches('\n').count() == 1);
         let value: Value = serde_json::from_str(line.trim_end()).expect("json");
@@ -2529,15 +3041,35 @@ mod tests {
 
     #[test]
     fn a_report_is_due_until_the_receiver_took_the_current_counts() {
-        let now = ForwardCounts { dropped: 1, failed: 2, sent: 3 };
+        let now = ForwardCounts {
+            dropped: 1,
+            failed: 2,
+            sent: 3,
+        };
         let recent = Some(Duration::from_secs(10));
         // Nothing delivered yet: report, including all-zero counts at start.
-        assert!(forward_report_due(ForwardCounts { dropped: 0, failed: 0, sent: 0 }, None, None));
+        assert!(forward_report_due(
+            ForwardCounts {
+                dropped: 0,
+                failed: 0,
+                sent: 0
+            },
+            None,
+            None
+        ));
         assert!(forward_report_due(now, None, recent));
         // Delivered and unchanged: quiet until the heartbeat.
         assert!(!forward_report_due(now, Some(now), recent));
-        assert!(!forward_report_due(now, Some(now), Some(FORWARD_STATS_HEARTBEAT - Duration::from_secs(1))));
-        assert!(forward_report_due(now, Some(now), Some(FORWARD_STATS_HEARTBEAT)));
+        assert!(!forward_report_due(
+            now,
+            Some(now),
+            Some(FORWARD_STATS_HEARTBEAT - Duration::from_secs(1))
+        ));
+        assert!(forward_report_due(
+            now,
+            Some(now),
+            Some(FORWARD_STATS_HEARTBEAT)
+        ));
         // Any count moved since the last delivered report: report.
         for moved in [
             ForwardCounts { dropped: 2, ..now },
@@ -2555,15 +3087,33 @@ mod tests {
         let start = Instant::now();
         let mut reporter = ForwardReporter::new();
         let mut queued = 0;
-        reporter.tick(start, || { queued += 1; true });
-        reporter.tick(start + Duration::from_secs(1), || { queued += 1; true });
-        reporter.tick(start + FORWARD_STATS_INTERVAL - Duration::from_millis(1), || { queued += 1; true });
+        reporter.tick(start, || {
+            queued += 1;
+            true
+        });
+        reporter.tick(start + Duration::from_secs(1), || {
+            queued += 1;
+            true
+        });
+        reporter.tick(
+            start + FORWARD_STATS_INTERVAL - Duration::from_millis(1),
+            || {
+                queued += 1;
+                true
+            },
+        );
         assert_eq!(queued, 1);
         // Still not delivered: the next interval tries again.
-        reporter.tick(start + FORWARD_STATS_INTERVAL, || { queued += 1; true });
+        reporter.tick(start + FORWARD_STATS_INTERVAL, || {
+            queued += 1;
+            true
+        });
         assert_eq!(queued, 2);
         // A report the queue refused is retried on the next interval too.
-        reporter.tick(start + FORWARD_STATS_INTERVAL * 2, || { queued += 1; false });
+        reporter.tick(start + FORWARD_STATS_INTERVAL * 2, || {
+            queued += 1;
+            false
+        });
         assert_eq!(queued, 3);
         assert_eq!(reporter.last_queued, Some(start + FORWARD_STATS_INTERVAL));
     }
@@ -2602,8 +3152,12 @@ mod tests {
         *FORWARD_STATS_DELIVERED.lock().unwrap() = None;
         FORWARD_STATS_QUEUED.store(true, Ordering::Release);
         let (sender, receiver) = sync_channel::<Forward>(4);
-        sender.send(Forward::Line("{\"n\":1}\n".to_string())).expect("queue");
-        sender.send(Forward::Line("{\"n\":2}\n".to_string())).expect("queue");
+        sender
+            .send(Forward::Line("{\"n\":1}\n".to_string()))
+            .expect("queue");
+        sender
+            .send(Forward::Line("{\"n\":2}\n".to_string()))
+            .expect("queue");
         sender.send(Forward::Stats).expect("queue");
         drop(sender);
         forward_ai_lines(&path.to_string_lossy(), receiver);
@@ -2616,15 +3170,18 @@ mod tests {
         assert_eq!(report["since"].as_u64().unwrap(), process_start());
         let delivered = delivered_counts().expect("delivered");
         assert_eq!(delivered.sent, report["sent"].as_u64().unwrap());
-        assert!(!FORWARD_STATS_QUEUED.load(Ordering::Acquire), "marker not cleared");
+        assert!(
+            !FORWARD_STATS_QUEUED.load(Ordering::Acquire),
+            "marker not cleared"
+        );
         let _ = fs::remove_file(&path);
     }
 
     #[test]
     fn an_undelivered_report_leaves_the_next_one_due() {
         let _guard = forward_test_lock();
-        let path = std::env::temp_dir()
-            .join(format!("az-edge-stats-absent-{}.sock", std::process::id()));
+        let path =
+            std::env::temp_dir().join(format!("az-edge-stats-absent-{}.sock", std::process::id()));
         let _ = fs::remove_file(&path);
         *FORWARD_STATS_DELIVERED.lock().unwrap() = None;
         let (sender, receiver) = sync_channel::<Forward>(1);
@@ -2632,7 +3189,11 @@ mod tests {
         drop(sender);
         forward_ai_lines(&path.to_string_lossy(), receiver);
         assert_eq!(delivered_counts(), None);
-        assert!(forward_report_due(forward_counts(), delivered_counts(), Some(Duration::ZERO)));
+        assert!(forward_report_due(
+            forward_counts(),
+            delivered_counts(),
+            Some(Duration::ZERO)
+        ));
     }
 
     #[test]
@@ -2688,7 +3249,16 @@ mod tests {
         let ev = build_normalized_event(&eve).expect("alert normalises");
         assert_eq!(
             ev.technique_ids,
-            vec!["T1110", "T1110.001", "T1046", "T1021", "T1078", "T1059", "T1071", "T1190"]
+            vec![
+                "T1110",
+                "T1110.001",
+                "T1046",
+                "T1021",
+                "T1078",
+                "T1059",
+                "T1071",
+                "T1190"
+            ]
         );
     }
 
@@ -2703,7 +3273,10 @@ mod tests {
         let tagged = build_normalized_event(&tagged_eve).expect("alert normalises");
         assert_eq!(tagged.technique_ids, vec!["T1110"]);
         assert_eq!(decide_defense(&ev).action, decide_defense(&tagged).action);
-        assert_eq!(decide_defense(&ev).policy_reason, decide_defense(&tagged).policy_reason);
+        assert_eq!(
+            decide_defense(&ev).policy_reason,
+            decide_defense(&tagged).policy_reason
+        );
     }
 
     #[test]
@@ -2725,7 +3298,10 @@ mod tests {
         let len = body.len() as u64;
         let mut cfg = sample_cfg();
         cfg.eve_path = eve.to_string_lossy().into_owned();
-        cfg.normalized_log_path = dir.join("normalized-events.jsonl").to_string_lossy().into_owned();
+        cfg.normalized_log_path = dir
+            .join("normalized-events.jsonl")
+            .to_string_lossy()
+            .into_owned();
         cfg.event_stdout = StdoutMode::Off;
         let mut ingress = IngressReader::new(0, limits);
         let mut iterations = 0;
@@ -2736,7 +3312,11 @@ mod tests {
             assert!(report.examined <= limits.examine_per_poll);
             assert!(iterations < 1000);
         }
-        assert!(iterations >= 5, "the backlog took several iterations: {}", iterations);
+        assert!(
+            iterations >= 5,
+            "the backlog took several iterations: {}",
+            iterations
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -2749,7 +3329,11 @@ mod tests {
         struct AbsentRunner;
         impl ReleaseCommandRunner for AbsentRunner {
             fn run(&self, _argv: &[String]) -> Result<CommandResult, String> {
-                Ok(CommandResult { returncode: 0, stdout: json!({"nftables": []}).to_string(), stderr: String::new() })
+                Ok(CommandResult {
+                    returncode: 0,
+                    stdout: json!({"nftables": []}).to_string(),
+                    stderr: String::new(),
+                })
             }
         }
         struct HeldApplier;
@@ -2768,7 +3352,18 @@ mod tests {
         let ledger = dir.join("ledger.json").to_string_lossy().into_owned();
         // A lease that is due now (created 400 s ago with a 300 s TTL).
         let now = now_epoch();
-        let mut due = release::build_release_task("trace-due", "redirect", "br0", "198.51.100.9", 22, 12222, 0, 300, &LeaseNow::wall_only(now - 400.0)).unwrap();
+        let mut due = release::build_release_task(
+            "trace-due",
+            "redirect",
+            "br0",
+            "198.51.100.9",
+            22,
+            12222,
+            0,
+            300,
+            &LeaseNow::wall_only(now - 400.0),
+        )
+        .unwrap();
         due.status = "active".to_string();
         prepare_release_task(&ledger, &due).unwrap();
         let mut cfg = executing_cfg(&dir);
@@ -2781,14 +3376,34 @@ mod tests {
         };
         thread::sleep(Duration::from_millis(200));
         let started = Instant::now();
-        let outcomes = process_due_releases_with_runner(&ledger, &LeaseNow::wall_only(now_epoch()), &AbsentRunner).unwrap();
+        let outcomes = process_due_releases_with_runner(
+            &ledger,
+            &LeaseNow::wall_only(now_epoch()),
+            &AbsentRunner,
+        )
+        .unwrap();
         let took = started.elapsed();
-        assert!(!applying.is_finished(), "the apply was meant to still be held");
-        assert!(took < Duration::from_millis(800), "the sweep waited on the apply: {:?}", took);
-        assert!(outcomes.iter().any(|o| o.release_task_id == due.task_id && o.status == "released"), "{outcomes:?}");
+        assert!(
+            !applying.is_finished(),
+            "the apply was meant to still be held"
+        );
+        assert!(
+            took < Duration::from_millis(800),
+            "the sweep waited on the apply: {:?}",
+            took
+        );
+        assert!(
+            outcomes
+                .iter()
+                .any(|o| o.release_task_id == due.task_id && o.status == "released"),
+            "{outcomes:?}"
+        );
         let outcome = applying.join().unwrap();
         assert_eq!(outcome.result, "failed", "{outcome:?}");
-        assert_eq!(outcome.metadata["release_ledger_state"], "uncertain_release_scheduled");
+        assert_eq!(
+            outcome.metadata["release_ledger_state"],
+            "uncertain_release_scheduled"
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -2796,7 +3411,10 @@ mod tests {
     fn the_ingress_audit_log_sits_beside_the_normalized_log() {
         let mut cfg = sample_cfg();
         cfg.normalized_log_path = "/var/log/azazel-edge/normalized-events.jsonl".to_string();
-        assert_eq!(ingress_audit_log_path(&cfg), "/var/log/azazel-edge/ingress-audit.jsonl");
+        assert_eq!(
+            ingress_audit_log_path(&cfg),
+            "/var/log/azazel-edge/ingress-audit.jsonl"
+        );
     }
 
     fn shed_flood(dir: &std::path::Path) -> (Config, IngressReader) {
@@ -2809,9 +3427,16 @@ mod tests {
         fs::write(&eve, &body).unwrap();
         let mut cfg = sample_cfg();
         cfg.eve_path = eve.to_string_lossy().into_owned();
-        cfg.normalized_log_path = dir.join("normalized-events.jsonl").to_string_lossy().into_owned();
+        cfg.normalized_log_path = dir
+            .join("normalized-events.jsonl")
+            .to_string_lossy()
+            .into_owned();
         cfg.event_stdout = StdoutMode::Off;
-        let limits = IngressLimits { non_alert_burst: 10, non_alert_per_sec: 1, ..IngressLimits::DECLARED };
+        let limits = IngressLimits {
+            non_alert_burst: 10,
+            non_alert_per_sec: 1,
+            ..IngressLimits::DECLARED
+        };
         (cfg, IngressReader::new(0, limits))
     }
 
@@ -2825,7 +3450,8 @@ mod tests {
 
     #[test]
     fn shutdown_writes_the_last_interval_to_the_audit_file_once() {
-        let dir = std::env::temp_dir().join(format!("azazel-shutdown-flush-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("azazel-shutdown-flush-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         let (cfg, mut ingress) = shed_flood(&dir);
         // The first iteration sheds and writes its summary at once.
@@ -2836,7 +3462,12 @@ mod tests {
         for n in 0..50 {
             more.push_str(&format!("{{\"event_type\":\"flow\",\"n\":{}}}\n", 1000 + n));
         }
-        OpenOptions::new().append(true).open(&cfg.eve_path).unwrap().write_all(more.as_bytes()).unwrap();
+        OpenOptions::new()
+            .append(true)
+            .open(&cfg.eve_path)
+            .unwrap()
+            .write_all(more.as_bytes())
+            .unwrap();
         poll_iteration(&cfg, &mut ingress);
         assert_eq!(audit_lines(&cfg).len(), 1);
         let mut forwarded = Vec::new();
@@ -2847,7 +3478,10 @@ mod tests {
         let last = &lines[1]["ingress_shed"];
         assert_eq!(last["interval_end"], "shutdown");
         assert_eq!(last["shed_total"], 50);
-        assert_eq!(last["cumulative_shed_total"].as_u64().unwrap(), lines[0]["ingress_shed"]["shed_total"].as_u64().unwrap() + 50);
+        assert_eq!(
+            last["cumulative_shed_total"].as_u64().unwrap(),
+            lines[0]["ingress_shed"]["shed_total"].as_u64().unwrap() + 50
+        );
         // Compare the forwarded record with the line as written, not with a
         // re-parse of it: serde_json does not round-trip every f64 exactly
         // (no float_roundtrip), so `emitted_epoch` can differ in the last digit.
@@ -2856,7 +3490,10 @@ mod tests {
         assert_eq!(forwarded.len(), 1);
         assert_eq!(serde_json::to_string(&forwarded[0]).unwrap(), written_line);
         // A second stop writes nothing.
-        assert_eq!(shutdown_ingress(&cfg, &mut ingress, &mut |_| panic!("forwarded twice")), 0);
+        assert_eq!(
+            shutdown_ingress(&cfg, &mut ingress, &mut |_| panic!("forwarded twice")),
+            0
+        );
         assert_eq!(audit_lines(&cfg).len(), 2);
         let _ = fs::remove_dir_all(&dir);
     }
@@ -2864,46 +3501,75 @@ mod tests {
     fn admitted_final_interval(dir: &std::path::Path) -> (Config, IngressReader) {
         fs::create_dir_all(dir).unwrap();
         let eve = dir.join("eve.json");
-        let body: String = (0..50).map(|n| format!("{{\"event_type\":\"flow\",\"n\":{}}}\n", n)).collect();
+        let body: String = (0..50)
+            .map(|n| format!("{{\"event_type\":\"flow\",\"n\":{}}}\n", n))
+            .collect();
         fs::write(&eve, body).unwrap();
         let mut cfg = sample_cfg();
         cfg.eve_path = eve.to_string_lossy().into_owned();
-        cfg.normalized_log_path = dir.join("normalized-events.jsonl").to_string_lossy().into_owned();
+        cfg.normalized_log_path = dir
+            .join("normalized-events.jsonl")
+            .to_string_lossy()
+            .into_owned();
         cfg.event_stdout = StdoutMode::Off;
         let mut reader = IngressReader::new(0, IngressLimits::DECLARED);
         let report = poll_iteration(&cfg, &mut reader);
-        assert_eq!((report.examined, report.admitted, report.shed_total()), (50, 50, 0));
-        assert!(audit_lines(&cfg).is_empty(), "periodic admission-only reporting stays silent");
+        assert_eq!(
+            (report.examined, report.admitted, report.shed_total()),
+            (50, 50, 0)
+        );
+        assert!(
+            audit_lines(&cfg).is_empty(),
+            "periodic admission-only reporting stays silent"
+        );
         (cfg, reader)
     }
 
     #[test]
     fn shutdown_persists_actual_admission_only_final_interval_once() {
-        let dir = std::env::temp_dir().join(format!("azazel-shutdown-admitted-file-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!(
+            "azazel-shutdown-admitted-file-{}",
+            std::process::id()
+        ));
         let _ = fs::remove_dir_all(&dir);
         let (cfg, mut reader) = admitted_final_interval(&dir);
         let mut forwarded = Vec::new();
-        assert_eq!(shutdown_ingress(&cfg, &mut reader, &mut |r| forwarded.push(r.clone())), 1);
+        assert_eq!(
+            shutdown_ingress(&cfg, &mut reader, &mut |r| forwarded.push(r.clone())),
+            1
+        );
         let raw = fs::read_to_string(ingress_audit_log_path(&cfg)).unwrap();
         assert_eq!(raw.lines().count(), 1);
         assert!(raw.len() < 4096, "one bounded existing-schema row");
         assert_eq!(forwarded.len(), 1);
-        assert_eq!(raw.trim_end(), serde_json::to_string(&forwarded[0]).unwrap());
+        assert_eq!(
+            raw.trim_end(),
+            serde_json::to_string(&forwarded[0]).unwrap()
+        );
         let row = &forwarded[0]["ingress_shed"];
         assert_eq!(row["examined"], 50);
         assert_eq!(row["admitted"], 50);
         assert_eq!(row["shed_total"], 0);
         assert_eq!(row["cumulative_shed_total"], 0);
         assert_eq!(row["interval_end"], "shutdown");
-        assert_eq!(shutdown_ingress(&cfg, &mut reader, &mut |_| panic!("duplicate forward")), 0);
+        assert_eq!(
+            shutdown_ingress(&cfg, &mut reader, &mut |_| panic!("duplicate forward")),
+            0
+        );
         assert!(reader.audit_records(Instant::now(), 99.0).is_empty());
-        assert_eq!(fs::read_to_string(ingress_audit_log_path(&cfg)).unwrap(), raw);
+        assert_eq!(
+            fs::read_to_string(ingress_audit_log_path(&cfg)).unwrap(),
+            raw
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn shutdown_generated_accounting_row_does_not_claim_failed_file_persistence() {
-        let dir = std::env::temp_dir().join(format!("azazel-shutdown-admitted-write-failure-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!(
+            "azazel-shutdown-admitted-write-failure-{}",
+            std::process::id()
+        ));
         let _ = fs::remove_dir_all(&dir);
         let (cfg, mut reader) = admitted_final_interval(&dir);
         let audit = ingress_audit_log_path(&cfg);
@@ -2911,23 +3577,35 @@ mod tests {
         let mut forwarded = Vec::new();
         // Return/forward is generation, NOT a persistence acknowledgement. The
         // unchanged writer emits its error on stderr; final readers must refuse.
-        assert_eq!(shutdown_ingress(&cfg, &mut reader, &mut |r| forwarded.push(r.clone())), 1);
+        assert_eq!(
+            shutdown_ingress(&cfg, &mut reader, &mut |r| forwarded.push(r.clone())),
+            1
+        );
         assert_eq!(forwarded.len(), 1);
         assert!(fs::read_to_string(&audit).is_err());
         assert!(std::path::Path::new(&audit).is_dir());
-        assert_eq!(shutdown_ingress(&cfg, &mut reader, &mut |_| panic!("retried after write failure")), 0);
+        assert_eq!(
+            shutdown_ingress(&cfg, &mut reader, &mut |_| panic!(
+                "retried after write failure"
+            )),
+            0
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn shutdown_with_an_empty_last_interval_writes_nothing() {
-        let dir = std::env::temp_dir().join(format!("azazel-shutdown-empty-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("azazel-shutdown-empty-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         let (cfg, mut ingress) = shed_flood(&dir);
         poll_iteration(&cfg, &mut ingress);
         poll_iteration(&cfg, &mut ingress);
         assert_eq!(audit_lines(&cfg).len(), 1);
-        assert_eq!(shutdown_ingress(&cfg, &mut ingress, &mut |_| panic!("nothing to forward")), 0);
+        assert_eq!(
+            shutdown_ingress(&cfg, &mut ingress, &mut |_| panic!("nothing to forward")),
+            0
+        );
         assert_eq!(audit_lines(&cfg).len(), 1);
         let _ = fs::remove_dir_all(&dir);
     }
@@ -2944,7 +3622,10 @@ mod tests {
         let sent: Value = serde_json::from_str(line.trim_end()).unwrap();
         assert_eq!(sent, record["ingress_shed"]);
         // An alert backlog summary is not forwarded.
-        assert_eq!(ingress_forward_line(&json!({"ingress_alert_backlog": {"alerts_shed": 0}})), None);
+        assert_eq!(
+            ingress_forward_line(&json!({"ingress_alert_backlog": {"alerts_shed": 0}})),
+            None
+        );
         // A real summary names no address, MAC or id: counts, bounds, epoch.
         let dir = std::env::temp_dir().join(format!("azazel-shed-fields-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
@@ -2953,7 +3634,12 @@ mod tests {
         let lines = audit_lines(&cfg);
         let inner = ingress_forward_line(&lines[0]).unwrap();
         for word in ["ip", "mac", "addr", "host", "trace", "uuid", "_id\""] {
-            assert!(!inner.to_lowercase().contains(&format!("\"{}", word)), "{} in {}", word, inner);
+            assert!(
+                !inner.to_lowercase().contains(&format!("\"{}", word)),
+                "{} in {}",
+                word,
+                inner
+            );
         }
         let _ = fs::remove_dir_all(&dir);
     }
@@ -2971,7 +3657,11 @@ mod tests {
         let (sender, receiver) = sync_channel::<Forward>(4);
         let socket = path.to_string_lossy().to_string();
         let forwarder = thread::spawn(move || forward_ai_lines(&socket, receiver));
-        sender.send(Forward::Line("{\"schema\":\"azazel-edge/ingress-shed/v1\"}\n".to_string())).unwrap();
+        sender
+            .send(Forward::Line(
+                "{\"schema\":\"azazel-edge/ingress-shed/v1\"}\n".to_string(),
+            ))
+            .unwrap();
         let reader = thread::spawn(move || {
             let (mut stream, _) = listener.accept().expect("accept");
             let mut line = String::new();
@@ -2979,7 +3669,10 @@ mod tests {
             line
         });
         assert!(drain_ai_forward(&sender, Duration::from_secs(10)));
-        assert_eq!(reader.join().unwrap(), "{\"schema\":\"azazel-edge/ingress-shed/v1\"}\n");
+        assert_eq!(
+            reader.join().unwrap(),
+            "{\"schema\":\"azazel-edge/ingress-shed/v1\"}\n"
+        );
         drop(sender);
         forwarder.join().unwrap();
         let _ = fs::remove_file(&path);
@@ -2995,22 +3688,40 @@ mod tests {
         });
         let started = Instant::now();
         // A 60 s poll interval: the stop must not wait for it.
-        let stopped = sleep_unless_stopped(Duration::from_secs(60), STOP_CHECK_SLICE, &|| stop.load(Ordering::SeqCst));
+        let stopped = sleep_unless_stopped(Duration::from_secs(60), STOP_CHECK_SLICE, &|| {
+            stop.load(Ordering::SeqCst)
+        });
         let took = started.elapsed();
         setter.join().unwrap();
         assert!(stopped);
-        assert!(took >= Duration::from_millis(100), "returned before the stop: {:?}", took);
-        assert!(took < Duration::from_millis(100) + STOP_CHECK_SLICE * 6, "the stop waited {:?}", took);
+        assert!(
+            took >= Duration::from_millis(100),
+            "returned before the stop: {:?}",
+            took
+        );
+        assert!(
+            took < Duration::from_millis(100) + STOP_CHECK_SLICE * 6,
+            "the stop waited {:?}",
+            took
+        );
     }
 
     #[test]
     fn without_a_stop_the_poll_interval_is_slept_whole() {
         let started = Instant::now();
-        assert!(!sleep_unless_stopped(Duration::from_millis(230), STOP_CHECK_SLICE, &|| false));
+        assert!(!sleep_unless_stopped(
+            Duration::from_millis(230),
+            STOP_CHECK_SLICE,
+            &|| false
+        ));
         assert!(started.elapsed() >= Duration::from_millis(230));
         // A stop already requested sleeps not at all.
         let started = Instant::now();
-        assert!(sleep_unless_stopped(Duration::from_secs(60), STOP_CHECK_SLICE, &|| true));
+        assert!(sleep_unless_stopped(
+            Duration::from_secs(60),
+            STOP_CHECK_SLICE,
+            &|| true
+        ));
         assert!(started.elapsed() < Duration::from_secs(1));
     }
 
@@ -3046,16 +3757,16 @@ mod tests {
             protected: ProtectedSet::NotConfigured,
             undelivered_spool_path: "".to_string(),
             undelivered_spool_cap_bytes: undelivered::SPOOL_CAP_BYTES,
-        defense_allow_high_impact_auto: false,
-        defense_iface: "br0".to_string(),
-        defense_honeypot_port: 2222,
-        redirect_policy_path: "config/redirect_policy.yaml".to_string(),
-        redirect_policy: None,
-        redirect_policy_source: "env_honeypot_fallback".to_string(),
-        decoy_evidence_owner: safety::DecoyEvidenceOwner::Unset,
-        decoy_reachability: safety::DecoyReachability::Probe,
+            defense_allow_high_impact_auto: false,
+            defense_iface: "br0".to_string(),
+            defense_honeypot_port: 2222,
+            redirect_policy_path: "config/redirect_policy.yaml".to_string(),
+            redirect_policy: None,
+            redirect_policy_source: "env_honeypot_fallback".to_string(),
+            decoy_evidence_owner: safety::DecoyEvidenceOwner::Unset,
+            decoy_reachability: safety::DecoyReachability::Probe,
+        }
     }
-}
 
     #[test]
     fn build_enforcement_plan_for_critical_event() {
@@ -3069,7 +3780,15 @@ mod tests {
 
     fn owned_flow_task(ev: &NormalizedEvent) -> ReleaseTask {
         let (_, rate, burst) = strength_for(ev);
-        build_flow_throttle_task("trace-test", &flow_scope(ev).unwrap(), rate, burst, 300, &LeaseNow::wall_only(100.0)).unwrap()
+        build_flow_throttle_task(
+            "trace-test",
+            &flow_scope(ev).unwrap(),
+            rate,
+            burst,
+            300,
+            &LeaseNow::wall_only(100.0),
+        )
+        .unwrap()
     }
 
     #[test]
@@ -3085,7 +3804,10 @@ mod tests {
         let quoted = format!("\"{}\"", task.owner_token);
         assert_eq!(plan.apply_argv.len(), 1);
         let argv = &plan.apply_argv[0];
-        assert_eq!(&argv[argv.len() - 2..], &["comment".to_string(), quoted.clone()]);
+        assert_eq!(
+            &argv[argv.len() - 2..],
+            &["comment".to_string(), quoted.clone()]
+        );
         assert!(!argv.contains(&task.owner_token));
         assert_eq!(
             plan.apply_commands[0],
@@ -3093,10 +3815,16 @@ mod tests {
         );
         assert_eq!(
             plan.rollback_commands,
-            vec![format!("nft delete rule inet azazel_edge throttle handle '<owned:{}>'", task.owner_token)]
+            vec![format!(
+                "nft delete rule inet azazel_edge throttle handle '<owned:{}>'",
+                task.owner_token
+            )]
         );
         // Never a qdisc, never a source-wide match.
-        assert!(!plan.apply_commands[0].contains("qdisc") && !plan.apply_commands[0].contains(" input "));
+        assert!(
+            !plan.apply_commands[0].contains("qdisc")
+                && !plan.apply_commands[0].contains(" input ")
+        );
     }
 
     #[test]
@@ -3106,16 +3834,30 @@ mod tests {
         let decision = decide_defense(&ev);
         assert_eq!(decision.action, "redirect");
         let task = build_release_task(
-            "trace-test", "redirect", "br0", &ev.src_ip, ev.target_port, 2222, decision.delay_ms, 300, &LeaseNow::wall_only(100.0),
+            "trace-test",
+            "redirect",
+            "br0",
+            &ev.src_ip,
+            ev.target_port,
+            2222,
+            decision.delay_ms,
+            300,
+            &LeaseNow::wall_only(100.0),
         )
         .unwrap();
         let plan = build_enforcement_plan_owned(&ev, &decision, "br0", 2222, Some(&task));
         assert_eq!(plan.apply_argv.len(), 1);
         let argv = &plan.apply_argv[0];
         assert_eq!(argv[5], "prerouting");
-        assert_eq!(&argv[argv.len() - 2..], &["comment".to_string(), format!("\"{}\"", task.owner_token)]);
-        assert!(plan.apply_commands[0].ends_with(&format!(" redirect to 2222 comment {}", task.owner_token)));
-        assert!(plan.rollback_commands[0].contains(&format!("handle '<owned:{}>'", task.owner_token)));
+        assert_eq!(
+            &argv[argv.len() - 2..],
+            &["comment".to_string(), format!("\"{}\"", task.owner_token)]
+        );
+        assert!(plan.apply_commands[0]
+            .ends_with(&format!(" redirect to 2222 comment {}", task.owner_token)));
+        assert!(
+            plan.rollback_commands[0].contains(&format!("handle '<owned:{}>'", task.owner_token))
+        );
     }
 
     #[test]
@@ -3123,8 +3865,19 @@ mod tests {
         let ev = sample_event();
         let decision = decide_defense(&ev);
         let unowned = build_enforcement_plan(&ev, &decision, "br0", 2222);
-        assert_eq!(unowned.apply_commands, unowned.apply_argv.iter().map(|a| command_to_string(a)).collect::<Vec<_>>());
-        assert!(unowned.apply_argv.iter().flatten().all(|part| part != "comment"));
+        assert_eq!(
+            unowned.apply_commands,
+            unowned
+                .apply_argv
+                .iter()
+                .map(|a| command_to_string(a))
+                .collect::<Vec<_>>()
+        );
+        assert!(unowned
+            .apply_argv
+            .iter()
+            .flatten()
+            .all(|part| part != "comment"));
     }
 
     #[test]
@@ -3143,8 +3896,16 @@ mod tests {
             let plan = build_enforcement_plan_owned(&ev, &decision, "br0", 2222, Some(&task));
             // No owned (commented) rule is planned for such a token, and
             // admission refuses the task before any apply.
-            assert!(plan.apply_argv.iter().flatten().all(|part| part != "comment"), "{bad:?}");
-            assert!(prepare_release_task("/nonexistent/azazel-edge-test-ledger.json", &task).is_err());
+            assert!(
+                plan.apply_argv
+                    .iter()
+                    .flatten()
+                    .all(|part| part != "comment"),
+                "{bad:?}"
+            );
+            assert!(
+                prepare_release_task("/nonexistent/azazel-edge-test-ledger.json", &task).is_err()
+            );
         }
     }
 
@@ -3155,14 +3916,19 @@ mod tests {
         ev.severity = 3;
         assert_eq!(strength_for(&ev), safety::STRENGTH_STANDARD);
         let plan = build_enforcement_plan(&ev, &decide_defense(&ev), "br0", 2222);
-        assert!(plan.apply_commands[0].contains("limit rate over 32 kbytes/second burst 32 kbytes drop"));
+        assert!(plan.apply_commands[0]
+            .contains("limit rate over 32 kbytes/second burst 32 kbytes drop"));
         // A flow without TCP/UDP port is scoped to source and destination.
         ev.protocol = "ICMP".to_string();
         let plan = build_enforcement_plan(&ev, &decide_defense(&ev), "br0", 2222);
         assert!(!plan.apply_commands[0].contains("dport"));
         // Mixed families cannot be one flow: nothing is planned.
         ev.dst_ip = "2001:db8::1".to_string();
-        assert!(build_enforcement_plan(&ev, &decide_defense(&ev), "br0", 2222).apply_argv.is_empty());
+        assert!(
+            build_enforcement_plan(&ev, &decide_defense(&ev), "br0", 2222)
+                .apply_argv
+                .is_empty()
+        );
     }
 
     #[test]
@@ -3178,7 +3944,10 @@ mod tests {
         assert_eq!(outcome.failed_count, 0);
         assert!(!outcome.command_plan.is_empty());
         assert_eq!(
-            outcome.metadata.get("release_ledger_state").and_then(Value::as_str),
+            outcome
+                .metadata
+                .get("release_ledger_state")
+                .and_then(Value::as_str),
             Some("planned_only")
         );
     }
@@ -3208,7 +3977,10 @@ mod tests {
     fn no_level_and_no_flag_allows_isolate() {
         for level in ["advisory", "semi-auto", "full-auto", "anything"] {
             for flag in [false, true] {
-                assert!(!action_allowlist(level, flag).contains(&"isolate".to_string()), "{level} {flag}");
+                assert!(
+                    !action_allowlist(level, flag).contains(&"isolate".to_string()),
+                    "{level} {flag}"
+                );
             }
         }
         let allowed = action_allowlist("full-auto", false);
@@ -3220,7 +3992,11 @@ mod tests {
         let mut cfg = sample_cfg();
         cfg.redirect_policy = Some(RedirectPolicyConfig {
             enabled: true,
-            prepared_ports: HashMap::from([(22_u16, 12222_u16), (80_u16, 18080_u16), (8080_u16, 18080_u16)]),
+            prepared_ports: HashMap::from([
+                (22_u16, 12222_u16),
+                (80_u16, 18080_u16),
+                (8080_u16, 18080_u16),
+            ]),
             unsupported_port_action: "notify".to_string(),
             high_risk_unsupported_port_action: "isolate".to_string(),
             scan_burst_action: "throttle".to_string(),
@@ -3242,7 +4018,13 @@ mod tests {
         let outcome = maybe_enforce(&ev, &decision, &cfg);
         assert_eq!(outcome.selected_action, "redirect");
         assert!(outcome.command_plan.join("\n").contains("to 12222"));
-        assert_eq!(outcome.metadata.get("redirect_mapping_matched").and_then(|v| v.as_bool()), Some(true));
+        assert_eq!(
+            outcome
+                .metadata
+                .get("redirect_mapping_matched")
+                .and_then(|v| v.as_bool()),
+            Some(true)
+        );
     }
 
     #[test]
@@ -3268,7 +4050,13 @@ mod tests {
         let outcome = maybe_enforce(&ev, &decision, &cfg);
         assert_eq!(outcome.selected_action, "notify");
         assert!(outcome.command_plan.is_empty());
-        assert_eq!(outcome.metadata.get("unsupported_port_fallback").and_then(|v| v.as_str()), Some("notify"));
+        assert_eq!(
+            outcome
+                .metadata
+                .get("unsupported_port_fallback")
+                .and_then(|v| v.as_str()),
+            Some("notify")
+        );
     }
 
     #[test]
@@ -3279,11 +4067,23 @@ mod tests {
         ev.risk_score = 95;
         let decision = decide_defense(&ev);
         let cfg = cfg_with_redirect_policy();
-        assert_eq!(cfg.redirect_policy.as_ref().unwrap().high_risk_unsupported_port_action, "isolate");
+        assert_eq!(
+            cfg.redirect_policy
+                .as_ref()
+                .unwrap()
+                .high_risk_unsupported_port_action,
+            "isolate"
+        );
         let outcome = maybe_enforce(&ev, &decision, &cfg);
         assert_eq!(outcome.selected_action, "notify");
         assert!(outcome.command_plan.is_empty());
-        assert_eq!(outcome.metadata.get("unsupported_port_fallback").and_then(|v| v.as_str()), Some("notify"));
+        assert_eq!(
+            outcome
+                .metadata
+                .get("unsupported_port_fallback")
+                .and_then(|v| v.as_str()),
+            Some("notify")
+        );
     }
 
     #[test]
@@ -3300,11 +4100,18 @@ mod tests {
         let decision = decide_defense(&ev);
         let mut cfg = sample_cfg();
         cfg.redirect_policy = None;
-        cfg.redirect_policy_source = "invalid_file_notify_fallback:config/redirect_policy.yaml".to_string();
+        cfg.redirect_policy_source =
+            "invalid_file_notify_fallback:config/redirect_policy.yaml".to_string();
         let outcome = maybe_enforce(&ev, &decision, &cfg);
         assert_eq!(outcome.selected_action, "notify");
         assert!(outcome.command_plan.is_empty());
-        assert_eq!(outcome.metadata.get("fallback_reason").and_then(|v| v.as_str()), Some("invalid_redirect_policy"));
+        assert_eq!(
+            outcome
+                .metadata
+                .get("fallback_reason")
+                .and_then(|v| v.as_str()),
+            Some("invalid_redirect_policy")
+        );
     }
 
     #[test]
@@ -3335,7 +4142,13 @@ mod tests {
         let outcome = maybe_enforce(&ev, &decision, &cfg);
         assert_eq!(outcome.selected_action, "notify");
         assert!(outcome.command_plan.is_empty());
-        assert_eq!(outcome.metadata.get("fallback_reason").and_then(|v| v.as_str()), Some("policy_disabled"));
+        assert_eq!(
+            outcome
+                .metadata
+                .get("fallback_reason")
+                .and_then(|v| v.as_str()),
+            Some("policy_disabled")
+        );
     }
 
     #[test]
@@ -3372,7 +4185,16 @@ mod tests {
         let d = doy - (153 * mp + 2) / 5 + 1;
         let m = if mp < 10 { mp + 3 } else { mp - 9 };
         let y = yoe + era * 400 + if m <= 2 { 1 } else { 0 };
-        format!("{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.{:06}+0000", y, m, d, rem / 3600, rem % 3600 / 60, rem % 60, micros)
+        format!(
+            "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.{:06}+0000",
+            y,
+            m,
+            d,
+            rem / 3600,
+            rem % 3600 / 60,
+            rem % 60,
+            micros
+        )
     }
 
     #[test]
@@ -3406,7 +4228,8 @@ mod tests {
         cfg.defense_release_ledger_path = dir.join("ledger.json").to_string_lossy().into_owned();
         cfg.protected = ProtectedSet::parse(PROTECTED);
         if let Some(policy) = cfg.redirect_policy.as_mut() {
-            policy.decoy_separation_evidence_path = dir.join("decoy.json").to_string_lossy().into_owned();
+            policy.decoy_separation_evidence_path =
+                dir.join("decoy.json").to_string_lossy().into_owned();
             policy.decoy_evidence_max_age_sec = 600;
         }
         cfg
@@ -3414,7 +4237,12 @@ mod tests {
 
     fn test_dir(tag: &str) -> std::path::PathBuf {
         static NEXT: AtomicU64 = AtomicU64::new(0);
-        let dir = std::env::temp_dir().join(format!("az-scoped-{}-{}-{}", tag, std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+        let dir = std::env::temp_dir().join(format!(
+            "az-scoped-{}-{}-{}",
+            tag,
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
@@ -3429,7 +4257,11 @@ mod tests {
 
     impl FakeApplier {
         fn ok() -> Self {
-            FakeApplier { applied: Mutex::new(Vec::new()), apply_result: Ok(()), readback: Ok(true) }
+            FakeApplier {
+                applied: Mutex::new(Vec::new()),
+                apply_result: Ok(()),
+                readback: Ok(true),
+            }
         }
         fn applied(&self) -> Vec<Vec<String>> {
             self.applied.lock().unwrap().clone()
@@ -3487,18 +4319,31 @@ mod tests {
                                 cfg.defense_enforce_level = level.to_string();
                                 cfg.defense_allow_high_impact_auto = high_impact;
                                 cfg.defense_dry_run = dry_run;
-                                cfg.defense_release_ledger_path = dir.join(format!("l-{}.json", cases)).to_string_lossy().into_owned();
+                                cfg.defense_release_ledger_path = dir
+                                    .join(format!("l-{}.json", cases))
+                                    .to_string_lossy()
+                                    .into_owned();
                                 let mut ev = fresh_event(severity, "203.0.113.77");
                                 ev.target_port = port;
                                 let decision = decide_defense(&ev);
                                 assert_ne!(decision.action, "isolate");
                                 let applier = FakeApplier::ok();
                                 let outcome = maybe_enforce_with(&ev, &decision, &cfg, &applier);
-                                assert_ne!(outcome.selected_action, "isolate", "{level} {high_impact} {severity} {port} {source}");
+                                assert_ne!(
+                                    outcome.selected_action, "isolate",
+                                    "{level} {high_impact} {severity} {port} {source}"
+                                );
                                 for argv in applier.applied() {
                                     let line = argv.join(" ");
-                                    assert!(!line.contains(" input ") && !line.contains("qdisc"), "{line}");
-                                    assert!(!line.ends_with(" drop") || line.contains(" limit rate over "), "{line}");
+                                    assert!(
+                                        !line.contains(" input ") && !line.contains("qdisc"),
+                                        "{line}"
+                                    );
+                                    assert!(
+                                        !line.ends_with(" drop")
+                                            || line.contains(" limit rate over "),
+                                        "{line}"
+                                    );
                                 }
                                 for command in &outcome.command_plan {
                                     assert!(!command.contains(" input "), "{command}");
@@ -3537,8 +4382,18 @@ mod tests {
                 // policy_reason, no extra metadata key.
                 assert_eq!(outcome.mode, "disabled");
                 assert!(outcome.metadata.get("safety").is_none());
-                let name = if role == "management" { "mgmt" } else { "expert" };
-                assert!(outcome.policy_reason.ends_with(&format!(":safety_refused:protected_flow:{}:{}", role, name)), "{}", outcome.policy_reason);
+                let name = if role == "management" {
+                    "mgmt"
+                } else {
+                    "expert"
+                };
+                assert!(
+                    outcome
+                        .policy_reason
+                        .ends_with(&format!(":safety_refused:protected_flow:{}:{}", role, name)),
+                    "{}",
+                    outcome.policy_reason
+                );
             }
         }
         // The same alert from an unprotected source, or to the expert on
@@ -3550,7 +4405,9 @@ mod tests {
         let outcome = maybe_enforce_with(&other_port, &decide_defense(&other_port), &cfg, &applier);
         assert_eq!(outcome.result, "applied", "{outcome:?}");
         assert_eq!(applier.applied().len(), 1);
-        assert!(applier.applied()[0].join(" ").contains("ip saddr 203.0.113.9 ip daddr 198.51.100.7 tcp dport 8443 limit rate over"));
+        assert!(applier.applied()[0]
+            .join(" ")
+            .contains("ip saddr 203.0.113.9 ip daddr 198.51.100.7 tcp dport 8443 limit rate over"));
         assert_eq!(outcome.metadata["release_ledger_state"], "active");
         let _ = fs::remove_dir_all(&dir);
     }
@@ -3581,14 +4438,21 @@ mod tests {
     fn a_stale_or_undated_alert_does_not_start_a_restriction() {
         let dir = test_dir("stale");
         let cfg = executing_cfg(&dir);
-        for ts in [eve_ts(now_epoch() - 1000.0), "garbage".to_string(), eve_ts(now_epoch() + 600.0)] {
+        for ts in [
+            eve_ts(now_epoch() - 1000.0),
+            "garbage".to_string(),
+            eve_ts(now_epoch() + 600.0),
+        ] {
             let mut ev = fresh_event(3, "203.0.113.11");
             ev.ts = ts;
             let applier = FakeApplier::ok();
             let outcome = maybe_enforce_with(&ev, &decide_defense(&ev), &cfg, &applier);
             assert!(applier.applied().is_empty());
             assert_eq!(outcome.mode, "policy_gated");
-            assert!(outcome.metadata["safety"]["gate"].as_str().unwrap().starts_with("refused:alert_"));
+            assert!(outcome.metadata["safety"]["gate"]
+                .as_str()
+                .unwrap()
+                .starts_with("refused:alert_"));
         }
         let _ = fs::remove_dir_all(&dir);
     }
@@ -3597,21 +4461,55 @@ mod tests {
     fn an_apply_failure_timeout_or_readback_mismatch_is_never_applied_and_is_released_at_once() {
         let dir = test_dir("fail");
         let cases: Vec<(Result<(), String>, Result<bool, String>, &str, &str)> = vec![
-            (Err("command timeout after 3s: nft ...".to_string()), Ok(true), "failed", "command timeout"),
-            (Err("command failed (exit=1): nft ...".to_string()), Ok(true), "failed", "command failed"),
-            (Ok(()), Ok(false), "partial_failure", "owned_state_readback_mismatch"),
-            (Ok(()), Err("nft readback failed".to_string()), "partial_failure", "owned_state_readback_failed"),
+            (
+                Err("command timeout after 3s: nft ...".to_string()),
+                Ok(true),
+                "failed",
+                "command timeout",
+            ),
+            (
+                Err("command failed (exit=1): nft ...".to_string()),
+                Ok(true),
+                "failed",
+                "command failed",
+            ),
+            (
+                Ok(()),
+                Ok(false),
+                "partial_failure",
+                "owned_state_readback_mismatch",
+            ),
+            (
+                Ok(()),
+                Err("nft readback failed".to_string()),
+                "partial_failure",
+                "owned_state_readback_failed",
+            ),
         ];
         for (n, (apply, readback, result, error)) in cases.into_iter().enumerate() {
             let cfg = executing_cfg(&dir);
             let mut cfg = cfg;
-            cfg.defense_release_ledger_path = dir.join(format!("l{}.json", n)).to_string_lossy().into_owned();
+            cfg.defense_release_ledger_path = dir
+                .join(format!("l{}.json", n))
+                .to_string_lossy()
+                .into_owned();
             let ev = fresh_event(3, "203.0.113.12");
-            let applier = FakeApplier { applied: Mutex::new(Vec::new()), apply_result: apply, readback };
+            let applier = FakeApplier {
+                applied: Mutex::new(Vec::new()),
+                apply_result: apply,
+                readback,
+            };
             let outcome = maybe_enforce_with(&ev, &decide_defense(&ev), &cfg, &applier);
             assert_eq!(outcome.result, result);
-            assert!(outcome.errors.iter().any(|e| e.contains(error)), "{:?}", outcome.errors);
-            assert_eq!(outcome.metadata["release_ledger_state"], "uncertain_release_scheduled");
+            assert!(
+                outcome.errors.iter().any(|e| e.contains(error)),
+                "{:?}",
+                outcome.errors
+            );
+            assert_eq!(
+                outcome.metadata["release_ledger_state"],
+                "uncertain_release_scheduled"
+            );
             let tasks = ledger_tasks(&cfg);
             assert_eq!(tasks.len(), 1);
             assert_eq!(tasks[0]["status"], "uncertain");
@@ -3646,14 +4544,21 @@ mod tests {
             results.push(outcome.result.clone());
         }
         let extended = results.iter().filter(|r| *r == "extended").count();
-        assert_eq!(extended as u32, release::MAX_LEASE_EXTENSIONS, "{results:?}");
+        assert_eq!(
+            extended as u32,
+            release::MAX_LEASE_EXTENSIONS,
+            "{results:?}"
+        );
         assert_eq!(results.last().unwrap(), "planned_not_applied");
         let tasks = ledger_tasks(&cfg);
         let held: Vec<&Value> = tasks.iter().filter(|t| t["status"] == "active").collect();
         assert_eq!(held.len(), 1);
         assert_eq!(held[0]["extensions"], release::MAX_LEASE_EXTENSIONS);
         let created = held[0]["created_epoch"].as_f64().unwrap();
-        assert!(held[0]["due_epoch"].as_f64().unwrap() <= created + release::MAX_CUMULATIVE_LEASE_SEC as f64);
+        assert!(
+            held[0]["due_epoch"].as_f64().unwrap()
+                <= created + release::MAX_CUMULATIVE_LEASE_SEC as f64
+        );
         // Replaying an alert that was merged is refused, not extended again.
         let _ = fs::remove_dir_all(&dir);
     }
@@ -3686,18 +4591,30 @@ mod tests {
         let cfg = executing_cfg(&dir);
         let ev = fresh_event(3, "203.0.113.14");
         let applier = FakeApplier::ok();
-        assert_eq!(maybe_enforce_with(&ev, &decide_defense(&ev), &cfg, &applier).result, "applied");
+        assert_eq!(
+            maybe_enforce_with(&ev, &decide_defense(&ev), &cfg, &applier).result,
+            "applied"
+        );
         let again = FakeApplier::ok();
         let outcome = maybe_enforce_with(&ev, &decide_defense(&ev), &cfg, &again);
         assert!(again.applied().is_empty());
         assert_eq!(outcome.mode, "release_guard_failed");
-        assert!(outcome.errors[0].contains("replayed disruptive apply blocked"), "{:?}", outcome.errors);
+        assert!(
+            outcome.errors[0].contains("replayed disruptive apply blocked"),
+            "{:?}",
+            outcome.errors
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 
     fn write_decoy_evidence(cfg: &Config, ports: &[u16], boot: &str) {
         use std::os::unix::fs::PermissionsExt;
-        let path = cfg.redirect_policy.as_ref().unwrap().decoy_separation_evidence_path.clone();
+        let path = cfg
+            .redirect_policy
+            .as_ref()
+            .unwrap()
+            .decoy_separation_evidence_path
+            .clone();
         let body = json!({"schema": safety::DECOY_EVIDENCE_SCHEMA, "boot_id": boot, "observed_epoch": now_epoch(), "separation": "network_namespace", "decoy_ports": ports, "ingress_interface": cfg.defense_iface,
             "ingress_path_check": {"result": "reachable", "checked_epoch": now_epoch(), "via_interface": cfg.defense_iface, "decoy_ports": ports}});
         fs::write(&path, body.to_string()).unwrap();
@@ -3726,12 +4643,18 @@ mod tests {
         assert!(applier.applied().is_empty());
         assert_eq!(outcome.mode, "policy_gated");
         assert_eq!(outcome.metadata["safety"]["decoy_preconditions"], "unmet");
-        assert_eq!(outcome.metadata["safety"]["gate"], "refused:decoy_separation_evidence_missing");
+        assert_eq!(
+            outcome.metadata["safety"]["gate"],
+            "refused:decoy_separation_evidence_missing"
+        );
 
         // Another boot's evidence.
         write_decoy_evidence(&cfg, &[port], "other-boot");
         let outcome = maybe_enforce_with(&ev, &decision, &cfg, &FakeApplier::ok());
-        assert_eq!(outcome.metadata["safety"]["gate"], "refused:decoy_separation_evidence_other_boot");
+        assert_eq!(
+            outcome.metadata["safety"]["gate"],
+            "refused:decoy_separation_evidence_other_boot"
+        );
 
         if boot.is_empty() {
             // No boot id on this platform: a redirect can never be proven.
@@ -3739,11 +4662,18 @@ mod tests {
             return;
         }
         // This boot's evidence, but the decoy is not listening.
-        let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let closed = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
         cfg.redirect_policy.as_mut().unwrap().prepared_ports = HashMap::from([(22_u16, closed)]);
         write_decoy_evidence(&cfg, &[closed], &boot);
         let outcome = maybe_enforce_with(&ev, &decision, &cfg, &FakeApplier::ok());
-        assert_eq!(outcome.metadata["safety"]["gate"], "refused:decoy_unreachable");
+        assert_eq!(
+            outcome.metadata["safety"]["gate"],
+            "refused:decoy_unreachable"
+        );
 
         // A deployment whose firewall drops contact that bypassed the
         // redirect selects the evidence: the ingress path check stands in
@@ -3751,11 +4681,17 @@ mod tests {
         // check, or the apply, decides).
         cfg.decoy_reachability = safety::DecoyReachability::Evidence;
         let outcome = maybe_enforce_with(&ev, &decision, &cfg, &FakeApplier::ok());
-        assert_ne!(outcome.metadata["safety"]["gate"], "refused:decoy_unreachable", "{outcome:?}");
+        assert_ne!(
+            outcome.metadata["safety"]["gate"], "refused:decoy_unreachable",
+            "{outcome:?}"
+        );
         // An unknown setting refuses every redirect.
         cfg.decoy_reachability = safety::DecoyReachability::Invalid("unknown_value");
         let outcome = maybe_enforce_with(&ev, &decision, &cfg, &FakeApplier::ok());
-        assert_eq!(outcome.metadata["safety"]["gate"], "refused:decoy_reachability_mode_invalid");
+        assert_eq!(
+            outcome.metadata["safety"]["gate"],
+            "refused:decoy_reachability_mode_invalid"
+        );
         cfg.decoy_reachability = safety::DecoyReachability::Probe;
 
         // Everything holds: applied.
@@ -3768,7 +4704,10 @@ mod tests {
         {
             // The ruleset cannot be read here (not root): the redirect is refused.
             assert!(applier.applied().is_empty());
-            assert_eq!(outcome.metadata["safety"]["gate"], "refused:ct_mark_use_unreadable", "{outcome:?}");
+            assert_eq!(
+                outcome.metadata["safety"]["gate"], "refused:ct_mark_use_unreadable",
+                "{outcome:?}"
+            );
             drop(listener);
             let _ = fs::remove_dir_all(&dir);
             return;
@@ -3779,14 +4718,19 @@ mod tests {
             // checked where the tool is installed: locally and in the root
             // real-network job).
             assert!(applier.applied().is_empty());
-            assert_eq!(outcome.metadata["safety"]["gate"], "refused:conntrack_unavailable", "{outcome:?}");
+            assert_eq!(
+                outcome.metadata["safety"]["gate"], "refused:conntrack_unavailable",
+                "{outcome:?}"
+            );
             drop(listener);
             let _ = fs::remove_dir_all(&dir);
             return;
         }
         assert_eq!(outcome.result, "applied", "{outcome:?}");
         assert_eq!(outcome.metadata["safety"]["decoy_preconditions"], "met");
-        assert!(applier.applied()[0].join(" ").contains(&format!("redirect to {}", port)));
+        assert!(applier.applied()[0]
+            .join(" ")
+            .contains(&format!("redirect to {}", port)));
         assert!(applier.applied()[0].join(" ").contains("ct mark set "));
         drop(listener);
         let _ = fs::remove_dir_all(&dir);
@@ -3804,7 +4748,11 @@ mod tests {
             match outcome.result.as_str() {
                 "applied" => applied += 1,
                 _ => {
-                    assert!(outcome.errors[0].contains("active lease limit reached"), "{:?}", outcome.errors);
+                    assert!(
+                        outcome.errors[0].contains("active lease limit reached"),
+                        "{:?}",
+                        outcome.errors
+                    );
                     refused += 1
                 }
             }
@@ -3826,17 +4774,25 @@ mod tests {
         assert!(enforcement_evidence_due(&outcome, &cfg));
         let mut dry = cfg.clone();
         dry.defense_dry_run = true;
-        assert!(!enforcement_evidence_due(&maybe_enforce(&fresh_event(3, "203.0.113.61"), &decide_defense(&ev), &dry), &dry));
+        assert!(!enforcement_evidence_due(
+            &maybe_enforce(&fresh_event(3, "203.0.113.61"), &decide_defense(&ev), &dry),
+            &dry
+        ));
         let mut stale = fresh_event(3, "203.0.113.62");
         stale.ts = "2020-01-01T00:00:00Z".to_string();
-        assert!(enforcement_evidence_due(&maybe_enforce_with(&stale, &decide_defense(&stale), &cfg, &FakeApplier::ok()), &cfg));
+        assert!(enforcement_evidence_due(
+            &maybe_enforce_with(&stale, &decide_defense(&stale), &cfg, &FakeApplier::ok()),
+            &cfg
+        ));
         let event = core_event(&ev, &decide_defense(&ev), &outcome, &cfg);
         spool_enforcement_evidence(&cfg, &event);
         let raw = fs::read_to_string(enforcement_evidence_path(&cfg)).unwrap();
         let line: Value = serde_json::from_str(raw.lines().last().unwrap()).unwrap();
         assert_eq!(line["enforcement"]["result"], "applied");
         assert!(line["evidence_spool"]["seq"].as_u64().unwrap() >= 1);
-        assert!(!fs::metadata(&cfg.normalized_log_path).map(|m| m.len() > 0).unwrap_or(false));
+        assert!(!fs::metadata(&cfg.normalized_log_path)
+            .map(|m| m.len() > 0)
+            .unwrap_or(false));
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -3853,16 +4809,34 @@ mod tests {
             plan.apply_commands[0],
             "nft insert rule inet azazel_edge prerouting iifname '\"lan0\"' ip saddr 203.0.113.20 ip daddr 10.20.0.5 tcp dport 22 redirect to 12222"
         );
-        let task = release::build_flow_redirect_task("t", &flow_scope(&ev).unwrap(), "lan0", 12222, 300, &LeaseNow::wall_only(100.0)).unwrap();
-        assert_eq!(task.resource_key, "nft:inet:azazel_edge:prerouting:lan0:203.0.113.20>10.20.0.5:tcp:22");
+        let task = release::build_flow_redirect_task(
+            "t",
+            &flow_scope(&ev).unwrap(),
+            "lan0",
+            12222,
+            300,
+            &LeaseNow::wall_only(100.0),
+        )
+        .unwrap();
+        assert_eq!(
+            task.resource_key,
+            "nft:inet:azazel_edge:prerouting:lan0:203.0.113.20>10.20.0.5:tcp:22"
+        );
         // A protected destination on the same port is refused for its own alert.
         let dir = test_dir("re01");
         let cfg = executing_cfg(&dir);
         let mut to_mgmt = fresh_event(2, "203.0.113.20");
         to_mgmt.dst_ip = "192.0.2.3".to_string();
-        let outcome = maybe_enforce_with(&to_mgmt, &decide_defense(&to_mgmt), &cfg, &FakeApplier::ok());
+        let outcome = maybe_enforce_with(
+            &to_mgmt,
+            &decide_defense(&to_mgmt),
+            &cfg,
+            &FakeApplier::ok(),
+        );
         assert_eq!(outcome.selected_action, "notify");
-        assert!(outcome.policy_reason.contains("safety_refused:protected_flow:management:mgmt"));
+        assert!(outcome
+            .policy_reason
+            .contains("safety_refused:protected_flow:management:mgmt"));
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -3875,23 +4849,48 @@ mod tests {
         ev.protocol = "ICMP".to_string();
         ev.target_port = 0;
         let plan = build_enforcement_plan(&ev, &decide_defense(&ev), "br0", 2222);
-        assert!(plan.apply_commands[0].contains("ip saddr 203.0.113.21 ip daddr 10.20.0.5 meta l4proto icmp limit rate over"), "{}", plan.apply_commands[0]);
+        assert!(
+            plan.apply_commands[0].contains(
+                "ip saddr 203.0.113.21 ip daddr 10.20.0.5 meta l4proto icmp limit rate over"
+            ),
+            "{}",
+            plan.apply_commands[0]
+        );
         let mut v6 = ev.clone();
         v6.src_ip = "2001:db8::21".to_string();
         v6.dst_ip = "2001:db8::5".to_string();
         v6.protocol = "IPv6-ICMP".to_string();
-        assert!(build_enforcement_plan(&v6, &decide_defense(&v6), "br0", 2222).apply_commands[0].contains("ip6 daddr 2001:db8::5 meta l4proto ipv6-icmp"));
+        assert!(
+            build_enforcement_plan(&v6, &decide_defense(&v6), "br0", 2222).apply_commands[0]
+                .contains("ip6 daddr 2001:db8::5 meta l4proto ipv6-icmp")
+        );
         let dir = test_dir("re02");
         let cfg = executing_cfg(&dir);
-        for (protocol, port, reason) in [("TCP", 0, "target_port_missing"), ("UDP", 0, "target_port_missing"), ("GRE", 0, "target_protocol_unsupported"), ("unknown", 22, "target_protocol_unsupported")] {
+        for (protocol, port, reason) in [
+            ("TCP", 0, "target_port_missing"),
+            ("UDP", 0, "target_port_missing"),
+            ("GRE", 0, "target_protocol_unsupported"),
+            ("unknown", 22, "target_protocol_unsupported"),
+        ] {
             let mut bad = fresh_event(3, "203.0.113.22");
             bad.protocol = protocol.to_string();
             bad.target_port = port;
-            assert!(build_enforcement_plan(&bad, &decide_defense(&bad), "br0", 2222).apply_argv.is_empty(), "{protocol}");
+            assert!(
+                build_enforcement_plan(&bad, &decide_defense(&bad), "br0", 2222)
+                    .apply_argv
+                    .is_empty(),
+                "{protocol}"
+            );
             let applier = FakeApplier::ok();
             let outcome = maybe_enforce_with(&bad, &decide_defense(&bad), &cfg, &applier);
             assert!(applier.applied().is_empty());
-            assert!(outcome.policy_reason.ends_with(&format!(":safety_refused:{}", reason)), "{}", outcome.policy_reason);
+            assert!(
+                outcome
+                    .policy_reason
+                    .ends_with(&format!(":safety_refused:{}", reason)),
+                "{}",
+                outcome.policy_reason
+            );
         }
         // ICMP toward the expert (protected on 443 only): refused, because
         // the portless scope cannot exclude any listed port.
@@ -3900,7 +4899,9 @@ mod tests {
         let applier = FakeApplier::ok();
         let outcome = maybe_enforce_with(&to_expert, &decide_defense(&to_expert), &cfg, &applier);
         assert!(applier.applied().is_empty());
-        assert!(outcome.policy_reason.contains("safety_refused:protected_flow:expert_contact:expert"));
+        assert!(outcome
+            .policy_reason
+            .contains("safety_refused:protected_flow:expert_contact:expert"));
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -3909,29 +4910,59 @@ mod tests {
     #[test]
     fn observe_only_outcomes_keep_the_metadata_keys_nexus_accepts() {
         let nexus_keys: Vec<&str> = vec![
-            "fallback_reason", "original_dst_port", "redirect_mapping_matched", "redirect_policy_source",
-            "release_due_epoch", "release_ledger_state", "release_owner_token", "release_resource_key",
-            "release_task_id", "release_tc_handle", "selected_decoy_port", "unsupported_port_fallback",
+            "fallback_reason",
+            "original_dst_port",
+            "redirect_mapping_matched",
+            "redirect_policy_source",
+            "release_due_epoch",
+            "release_ledger_state",
+            "release_owner_token",
+            "release_resource_key",
+            "release_task_id",
+            "release_tc_handle",
+            "selected_decoy_port",
+            "unsupported_port_fallback",
         ];
         let dir = test_dir("re04");
         for protected in [ProtectedSet::NotConfigured, ProtectedSet::parse(PROTECTED)] {
             for policy in [None, cfg_with_redirect_policy().redirect_policy] {
                 let mut cfg = sample_cfg();
                 cfg.protected = protected.clone();
-                cfg.redirect_policy_source = if policy.is_some() { "file:x".to_string() } else { "env_honeypot_fallback".to_string() };
+                cfg.redirect_policy_source = if policy.is_some() {
+                    "file:x".to_string()
+                } else {
+                    "env_honeypot_fallback".to_string()
+                };
                 cfg.redirect_policy = policy;
                 for severity in 0..=6_u8 {
-                    for (src, proto, port) in [("203.0.113.30", "TCP", 22), ("192.0.2.5", "TCP", 443), ("203.0.113.30", "ICMP", 0), ("203.0.113.30", "TCP", 0)] {
+                    for (src, proto, port) in [
+                        ("203.0.113.30", "TCP", 22),
+                        ("192.0.2.5", "TCP", 443),
+                        ("203.0.113.30", "ICMP", 0),
+                        ("203.0.113.30", "TCP", 0),
+                    ] {
                         let mut ev = fresh_event(severity, src);
                         ev.protocol = proto.to_string();
                         ev.target_port = port;
                         let outcome = maybe_enforce(&ev, &decide_defense(&ev), &cfg);
                         assert!(matches!(outcome.mode.as_str(), "dry_run" | "disabled"));
-                        let mut keys: Vec<&str> = outcome.metadata.as_object().unwrap().keys().map(String::as_str).collect();
+                        let mut keys: Vec<&str> = outcome
+                            .metadata
+                            .as_object()
+                            .unwrap()
+                            .keys()
+                            .map(String::as_str)
+                            .collect();
                         keys.sort();
                         assert_eq!(keys, nexus_keys, "{severity} {src} {proto} {port}");
-                        assert!(matches!(outcome.result.as_str(), "no_disruptive_action" | "planned_not_applied"));
-                        assert!(matches!(outcome.metadata["release_ledger_state"].as_str(), Some("not_applicable" | "planned_only")));
+                        assert!(matches!(
+                            outcome.result.as_str(),
+                            "no_disruptive_action" | "planned_not_applied"
+                        ));
+                        assert!(matches!(
+                            outcome.metadata["release_ledger_state"].as_str(),
+                            Some("not_applicable" | "planned_only")
+                        ));
                     }
                 }
             }
@@ -3947,17 +4978,37 @@ mod tests {
         let cfg = executing_cfg(&dir);
         let now = now_epoch();
         let set_mtime = |at: f64| {
-            let file = OpenOptions::new().write(true).open(&cfg.defense_release_ledger_path).unwrap();
-            file.set_modified(UNIX_EPOCH + Duration::from_secs_f64(at)).unwrap();
+            let file = OpenOptions::new()
+                .write(true)
+                .open(&cfg.defense_release_ledger_path)
+                .unwrap();
+            file.set_modified(UNIX_EPOCH + Duration::from_secs_f64(at))
+                .unwrap();
         };
         // What the previous core wrote for an alert: a root-qdisc throttle
         // lease, with the task id and trace id it built (another mechanism
         // and, for severity 1, another action than this core decides).
         let write_v1 = |ev: &NormalizedEvent, created: f64, mtime: f64| {
             let trace = &legacy_trace_ids(ev)[2];
-            let mut legacy = release::build_release_task(trace, "throttle", "br0", &ev.src_ip, ev.target_port, 0, 1000, 300, &LeaseNow::wall_only(created)).unwrap();
+            let mut legacy = release::build_release_task(
+                trace,
+                "throttle",
+                "br0",
+                &ev.src_ip,
+                ev.target_port,
+                0,
+                1000,
+                300,
+                &LeaseNow::wall_only(created),
+            )
+            .unwrap();
             legacy.status = "active".to_string();
-            fs::write(&cfg.defense_release_ledger_path, json!({"schema_version": "azazel-release-ledger/v1", "tasks": [legacy]}).to_string()).unwrap();
+            fs::write(
+                &cfg.defense_release_ledger_path,
+                json!({"schema_version": "azazel-release-ledger/v1", "tasks": [legacy]})
+                    .to_string(),
+            )
+            .unwrap();
             set_mtime(mtime);
         };
         // 1. The alert is older than the v1 file's last write.
@@ -3986,15 +5037,25 @@ mod tests {
             let applier = FakeApplier::ok();
             let outcome = maybe_enforce_with(&ev3, &decide_defense(&ev3), &cfg, &applier);
             assert!(applier.applied().is_empty());
-            assert!(outcome.errors[0].contains("under the previous core"), "{:?}", outcome.errors);
+            assert!(
+                outcome.errors[0].contains("under the previous core"),
+                "{:?}",
+                outcome.errors
+            );
         }
         // A later, different alert of that flow is admitted; replaying it is
         // refused by its event key.
         let mut later = fresh_event(3, "203.0.113.42");
         later.ts = eve_ts(now + 31.0);
         later.sid += 7;
-        assert_eq!(maybe_enforce_with(&later, &decide_defense(&later), &cfg, &FakeApplier::ok()).result, "applied");
-        assert_eq!(maybe_enforce_with(&later, &decide_defense(&later), &cfg, &FakeApplier::ok()).mode, "release_guard_failed");
+        assert_eq!(
+            maybe_enforce_with(&later, &decide_defense(&later), &cfg, &FakeApplier::ok()).result,
+            "applied"
+        );
+        assert_eq!(
+            maybe_enforce_with(&later, &decide_defense(&later), &cfg, &FakeApplier::ok()).mode,
+            "release_guard_failed"
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -4011,14 +5072,29 @@ mod tests {
             let (path, barrier) = (path.clone(), barrier.clone());
             handles.push(thread::spawn(move || {
                 barrier.wait();
-                (0..5).map(|n| append_evidence(&path, &json!({"writer": t, "n": n, "pad": "x".repeat(100)}), cap).unwrap()).collect::<Vec<u64>>()
+                (0..5)
+                    .map(|n| {
+                        append_evidence(
+                            &path,
+                            &json!({"writer": t, "n": n, "pad": "x".repeat(100)}),
+                            cap,
+                        )
+                        .unwrap()
+                    })
+                    .collect::<Vec<u64>>()
             }));
         }
-        let mut seqs: Vec<u64> = handles.into_iter().flat_map(|h| h.join().unwrap()).collect();
+        let mut seqs: Vec<u64> = handles
+            .into_iter()
+            .flat_map(|h| h.join().unwrap())
+            .collect();
         seqs.sort();
         let mut kept: Vec<u64> = Vec::new();
         for name in ["evidence.jsonl.1", "evidence.jsonl"] {
-            for line in fs::read_to_string(dir.join(name)).unwrap_or_default().lines() {
+            for line in fs::read_to_string(dir.join(name))
+                .unwrap_or_default()
+                .lines()
+            {
                 let value: Value = serde_json::from_str(line).unwrap();
                 kept.push(value["evidence_spool"]["seq"].as_u64().unwrap());
             }
@@ -4042,7 +5118,15 @@ mod tests {
         let ev = fresh_event(1, "203.0.113.80");
         let now = now_epoch();
         let (_, rate, burst) = strength_for(&ev);
-        let mut used = release::build_flow_throttle_task("trace-used", &flow_scope(&ev).unwrap(), rate, burst, 900, &LeaseNow::wall_only(now - 3700.0)).unwrap();
+        let mut used = release::build_flow_throttle_task(
+            "trace-used",
+            &flow_scope(&ev).unwrap(),
+            rate,
+            burst,
+            900,
+            &LeaseNow::wall_only(now - 3700.0),
+        )
+        .unwrap();
         used.status = "released".to_string();
         used.family_started_epoch = Some(now - 3700.0);
         used.cooldown_until_epoch = Some(now - 100.0 + release::FLOW_COOLDOWN_SEC as f64);
@@ -4054,11 +5138,19 @@ mod tests {
         assert_eq!(outcome.result, "planned_not_applied");
         assert_eq!(outcome.metadata["safety"]["gate"], "refused:cooldown");
         assert!(outcome.policy_reason.ends_with(":safety_gate:cooldown"));
-        assert!(outcome.metadata["release_cooldown_until_epoch"].as_f64().unwrap() > now);
+        assert!(
+            outcome.metadata["release_cooldown_until_epoch"]
+                .as_f64()
+                .unwrap()
+                > now
+        );
         assert!(enforcement_evidence_due(&outcome, &cfg));
         // Another flow is not affected.
         let other = fresh_event(1, "203.0.113.81");
-        assert_eq!(maybe_enforce_with(&other, &decide_defense(&other), &cfg, &FakeApplier::ok()).result, "applied");
+        assert_eq!(
+            maybe_enforce_with(&other, &decide_defense(&other), &cfg, &FakeApplier::ok()).result,
+            "applied"
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -4069,25 +5161,49 @@ mod tests {
         let dir = test_dir("held");
         let cfg = executing_cfg(&dir);
         let standard = fresh_event(3, "203.0.113.90");
-        let first = maybe_enforce_with(&standard, &decide_defense(&standard), &cfg, &FakeApplier::ok());
+        let first = maybe_enforce_with(
+            &standard,
+            &decide_defense(&standard),
+            &cfg,
+            &FakeApplier::ok(),
+        );
         assert_eq!(first.result, "applied");
         let mut critical = fresh_event(1, "203.0.113.90");
         critical.sid += 1;
-        let held = maybe_enforce_with(&critical, &decide_defense(&critical), &cfg, &FakeApplier::ok());
+        let held = maybe_enforce_with(
+            &critical,
+            &decide_defense(&critical),
+            &cfg,
+            &FakeApplier::ok(),
+        );
         assert_eq!(held.result, "already_held");
         let (a, h) = (&first.metadata, &held.metadata);
-        for key in ["release_task_id", "release_owner_token", "release_resource_key"] {
+        for key in [
+            "release_task_id",
+            "release_owner_token",
+            "release_resource_key",
+        ] {
             assert_eq!(h[key], a[key], "{key}");
         }
         // Read back from the ledger: serde_json does not round-trip every
         // f64 exactly (no float_roundtrip), so the last digit may differ.
-        assert!((h["release_due_epoch"].as_f64().unwrap() - a["release_due_epoch"].as_f64().unwrap()).abs() < 1e-3);
+        assert!(
+            (h["release_due_epoch"].as_f64().unwrap() - a["release_due_epoch"].as_f64().unwrap())
+                .abs()
+                < 1e-3
+        );
         assert_eq!(h["release_extended_task_id"], a["release_task_id"]);
         assert_ne!(h["release_merged_task_id"], a["release_task_id"]);
-        assert_eq!(h["safety"]["strength"], "standard", "the held rule's strength, not the new alert's");
+        assert_eq!(
+            h["safety"]["strength"], "standard",
+            "the held rule's strength, not the new alert's"
+        );
         assert_eq!(held.rollback_plan, first.rollback_plan);
         let tasks = ledger_tasks(&cfg);
-        let lease = tasks.iter().find(|t| t["task_id"] == a["release_task_id"]).unwrap();
+        let lease = tasks
+            .iter()
+            .find(|t| t["task_id"] == a["release_task_id"])
+            .unwrap();
         assert_eq!(lease["limit_rate_kbytes"], 32);
         let _ = fs::remove_dir_all(&dir);
     }
@@ -4108,9 +5224,14 @@ mod tests {
         listener.set_nonblocking(true).unwrap();
         undelivered::begin();
         let before = undelivered::pending();
-        assert!(!undelivered::stop(Duration::from_millis(10)), "no spool in tests: not a clean stop");
+        assert!(
+            !undelivered::stop(Duration::from_millis(10)),
+            "no spool in tests: not a clean stop"
+        );
         let (sender, receiver) = sync_channel::<Forward>(2);
-        sender.send(Forward::Line("{\"n\":1}\n".to_string())).unwrap();
+        sender
+            .send(Forward::Line("{\"n\":1}\n".to_string()))
+            .unwrap();
         drop(sender);
         forward_ai_lines(&path.to_string_lossy(), receiver);
         undelivered::record("{\"n\":2}\n");
@@ -4145,8 +5266,12 @@ mod capture_origin_tests {
         assert_eq!(value["enforcement_status"]["enforce_enabled"], false);
         assert_eq!(value["enforcement"]["command_plan"], json!([]));
         for bad in [
-            b"{}".to_vec(), b"{}\n{}\n".to_vec(), vec![b'x'; 65537],
-            b"bad\n".to_vec(), b"{}\n".to_vec(), b"{\"event_type\":\"alert\"}\n".to_vec(),
+            b"{}".to_vec(),
+            b"{}\n{}\n".to_vec(),
+            vec![b'x'; 65537],
+            b"bad\n".to_vec(),
+            b"{}\n".to_vec(),
+            b"{\"event_type\":\"alert\"}\n".to_vec(),
         ] {
             assert!(capture_origin_once(&bad[..], Vec::new()).is_err());
         }

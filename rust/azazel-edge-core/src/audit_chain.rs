@@ -124,7 +124,10 @@ fn clock_ns(clock_id: std::os::raw::c_int) -> Option<u64> {
     extern "C" {
         fn clock_gettime(clock_id: c_int, tp: *mut Timespec) -> c_int;
     }
-    let mut ts = Timespec { tv_sec: 0, tv_nsec: 0 };
+    let mut ts = Timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
     // SAFETY: clock_gettime only writes the timespec it is given, which
     // lives on this stack frame for the whole call.
     let rc = unsafe { clock_gettime(clock_id, &mut ts) };
@@ -136,13 +139,25 @@ fn clock_ns(clock_id: std::os::raw::c_int) -> Option<u64> {
         .and_then(|s| s.checked_add(ts.tv_nsec as u64))
 }
 
-pub fn process_cpu_ns()->Option<u64> {
-    #[cfg(target_os="linux")] {clock_ns(2)}
-    #[cfg(not(target_os="linux"))] {None}
+pub fn process_cpu_ns() -> Option<u64> {
+    #[cfg(target_os = "linux")]
+    {
+        clock_ns(2)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        None
+    }
 }
-pub fn thread_cpu_ns()->Option<u64> {
-    #[cfg(target_os="linux")] {clock_ns(3)}
-    #[cfg(not(target_os="linux"))] {None}
+pub fn thread_cpu_ns() -> Option<u64> {
+    #[cfg(target_os = "linux")]
+    {
+        clock_ns(3)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        None
+    }
 }
 
 /// The wall clock in nanoseconds since the Unix epoch.
@@ -202,7 +217,8 @@ pub fn canonical_json(value: &Value) -> Result<String, String> {
     }
     // serde_json's Map is ordered by key (no preserve_order feature), and its
     // compact writer uses the same separators and short escapes as Python.
-    let raw = serde_json::to_string(value).map_err(|e| format!("audit record serialize failed: {e}"))?;
+    let raw =
+        serde_json::to_string(value).map_err(|e| format!("audit record serialize failed: {e}"))?;
     // Outside strings JSON is ASCII, so escaping every character Python's
     // ensure_ascii escapes and serde_json leaves raw is exact: DEL and
     // everything above it, as UTF-16 code units.
@@ -236,18 +252,26 @@ fn read_chain_head(path: &Path) -> Result<ChainHead, String> {
     let mut file = match File::open(path) {
         Ok(f) => f,
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
-            return Ok(ChainHead { prev: String::new(), torn_tail: false })
+            return Ok(ChainHead {
+                prev: String::new(),
+                torn_tail: false,
+            })
         }
         Err(e) => return Err(format!("audit chain open failed: {e}")),
     };
-    let len = file.metadata().map_err(|e| format!("audit chain metadata failed: {e}"))?.len();
+    let len = file
+        .metadata()
+        .map_err(|e| format!("audit chain metadata failed: {e}"))?
+        .len();
     let mut start = len.saturating_sub(HEAD_WINDOW);
     let mut buf = Vec::new();
     let mut torn_tail = None;
     loop {
         buf.clear();
-        file.seek(SeekFrom::Start(start)).map_err(|e| format!("audit chain seek failed: {e}"))?;
-        file.read_to_end(&mut buf).map_err(|e| format!("audit chain read failed: {e}"))?;
+        file.seek(SeekFrom::Start(start))
+            .map_err(|e| format!("audit chain seek failed: {e}"))?;
+        file.read_to_end(&mut buf)
+            .map_err(|e| format!("audit chain read failed: {e}"))?;
         let torn_tail = *torn_tail.get_or_insert(!buf.is_empty() && buf.last() != Some(&b'\n'));
         let head = |prev: String| Ok(ChainHead { prev, torn_tail });
         let mut body: &[u8] = &buf;
@@ -288,7 +312,9 @@ pub fn append(path: &Path, fields: Map<String, Value>) -> Result<Value, String> 
         return Err("audit record must not set its own chain fields".to_string());
     }
     let _guard = APPEND_LOCK.lock().unwrap_or_else(|p| p.into_inner());
-    let parent = path.parent().ok_or_else(|| "audit chain path has no parent".to_string())?;
+    let parent = path
+        .parent()
+        .ok_or_else(|| "audit chain path has no parent".to_string())?;
     fs::create_dir_all(parent).map_err(|e| format!("audit chain mkdir failed: {e}"))?;
     match fs::symlink_metadata(path) {
         Ok(meta) => {
@@ -324,7 +350,8 @@ pub fn append(path: &Path, fields: Map<String, Value>) -> Result<Value, String> 
         .map_err(|e| format!("audit chain open failed: {e}"))?;
     file.write_all(line.as_bytes())
         .map_err(|e| format!("audit chain write failed: {e}"))?;
-    file.sync_all().map_err(|e| format!("audit chain fsync failed: {e}"))?;
+    file.sync_all()
+        .map_err(|e| format!("audit chain fsync failed: {e}"))?;
     // The file is durable only once its directory entry is: fsync the
     // directory on this process's first append to the file, and again on
     // every later append until one succeeds.
@@ -346,51 +373,83 @@ pub struct Sha256 {
     bytes: u64,
 }
 const K: [u32; 64] = [
-        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
-        0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
-        0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
-        0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
-        0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
-        0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
-        0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
-        0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
-    ];
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+];
 
 impl Sha256 {
     pub fn new() -> Self {
-        Self { state: [0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,
-            0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19], buffer:[0;64], buffered:0, bytes:0 }
+        Self {
+            state: [
+                0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
+                0x5be0cd19,
+            ],
+            buffer: [0; 64],
+            buffered: 0,
+            bytes: 0,
+        }
     }
     pub fn update(&mut self, mut data: &[u8]) -> Result<(), ()> {
-        let bytes = self.bytes.checked_add(data.len() as u64).filter(|n| *n <= u64::MAX / 8).ok_or(())?;
+        let bytes = self
+            .bytes
+            .checked_add(data.len() as u64)
+            .filter(|n| *n <= u64::MAX / 8)
+            .ok_or(())?;
         self.bytes = bytes;
         if self.buffered != 0 {
-            let n = (64-self.buffered).min(data.len());
-            self.buffer[self.buffered..self.buffered+n].copy_from_slice(&data[..n]);
-            self.buffered += n; data = &data[n..];
-            if self.buffered == 64 { let block=self.buffer; self.compress(&block); self.buffered=0; }
+            let n = (64 - self.buffered).min(data.len());
+            self.buffer[self.buffered..self.buffered + n].copy_from_slice(&data[..n]);
+            self.buffered += n;
+            data = &data[n..];
+            if self.buffered == 64 {
+                let block = self.buffer;
+                self.compress(&block);
+                self.buffered = 0;
+            }
         }
-        while data.len() >= 64 { self.compress(&data[..64]); data=&data[64..]; }
+        while data.len() >= 64 {
+            self.compress(&data[..64]);
+            data = &data[64..];
+        }
         if !data.is_empty() {
-            self.buffer[..data.len()].copy_from_slice(data); self.buffered=data.len();
+            self.buffer[..data.len()].copy_from_slice(data);
+            self.buffered = data.len();
         }
         Ok(())
     }
     fn compress(&mut self, chunk: &[u8]) {
         let mut w = [0u32; 64];
         for i in 0..16 {
-            w[i] = u32::from_be_bytes([chunk[4 * i], chunk[4 * i + 1], chunk[4 * i + 2], chunk[4 * i + 3]]);
+            w[i] = u32::from_be_bytes([
+                chunk[4 * i],
+                chunk[4 * i + 1],
+                chunk[4 * i + 2],
+                chunk[4 * i + 3],
+            ]);
         }
         for i in 16..64 {
             let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
             let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
-            w[i] = w[i - 16].wrapping_add(s0).wrapping_add(w[i - 7]).wrapping_add(s1);
+            w[i] = w[i - 16]
+                .wrapping_add(s0)
+                .wrapping_add(w[i - 7])
+                .wrapping_add(s1);
         }
         let mut v = self.state;
         for i in 0..64 {
             let s1 = v[4].rotate_right(6) ^ v[4].rotate_right(11) ^ v[4].rotate_right(25);
             let ch = (v[4] & v[5]) ^ (!v[4] & v[6]);
-            let t1 = v[7].wrapping_add(s1).wrapping_add(ch).wrapping_add(K[i]).wrapping_add(w[i]);
+            let t1 = v[7]
+                .wrapping_add(s1)
+                .wrapping_add(ch)
+                .wrapping_add(K[i])
+                .wrapping_add(w[i]);
             let s0 = v[0].rotate_right(2) ^ v[0].rotate_right(13) ^ v[0].rotate_right(22);
             let maj = (v[0] & v[1]) ^ (v[0] & v[2]) ^ (v[1] & v[2]);
             let t2 = s0.wrapping_add(maj);
@@ -406,22 +465,23 @@ impl Sha256 {
         for i in 0..8 {
             self.state[i] = self.state[i].wrapping_add(v[i]);
         }
-
     }
     pub fn hex(&self) -> String {
-        let mut value=self.clone();
-        let mut tail=[0u8;128];
+        let mut value = self.clone();
+        let mut tail = [0u8; 128];
         tail[..self.buffered].copy_from_slice(&self.buffer[..self.buffered]);
-        tail[self.buffered]=0x80;
-        let length=if self.buffered < 56 {64} else {128};
-        tail[length-8..length].copy_from_slice(&(self.bytes*8).to_be_bytes());
-        for block in tail[..length].chunks(64) { value.compress(block); }
+        tail[self.buffered] = 0x80;
+        let length = if self.buffered < 56 { 64 } else { 128 };
+        tail[length - 8..length].copy_from_slice(&(self.bytes * 8).to_be_bytes());
+        for block in tail[..length].chunks(64) {
+            value.compress(block);
+        }
         value.state.iter().map(|x| format!("{x:08x}")).collect()
     }
 }
 /// Existing one-shot API and digest values are preserved.
 pub fn sha256_hex(data: &[u8]) -> String {
-    let mut value=Sha256::new();
+    let mut value = Sha256::new();
     value.update(data).expect("SHA-256 length bound");
     value.hex()
 }
@@ -444,8 +504,14 @@ mod tests {
 
     #[test]
     fn sha256_matches_fips_vectors() {
-        assert_eq!(sha256_hex(b""), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
-        assert_eq!(sha256_hex(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+        assert_eq!(
+            sha256_hex(b""),
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
+        assert_eq!(
+            sha256_hex(b"abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
         assert_eq!(
             sha256_hex(b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"),
             "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"
@@ -470,8 +536,14 @@ mod tests {
     #[test]
     fn iso_timestamp_matches_python_isoformat() {
         assert_eq!(iso_utc_millis(0), "1970-01-01T00:00:00.000+00:00");
-        assert_eq!(iso_utc_millis(1_761_350_400_123_456_789), "2025-10-25T00:00:00.123+00:00");
-        assert_eq!(iso_utc_millis(951_782_400_999_000_000), "2000-02-29T00:00:00.999+00:00");
+        assert_eq!(
+            iso_utc_millis(1_761_350_400_123_456_789),
+            "2025-10-25T00:00:00.123+00:00"
+        );
+        assert_eq!(
+            iso_utc_millis(951_782_400_999_000_000),
+            "2000-02-29T00:00:00.999+00:00"
+        );
     }
 
     #[test]
@@ -494,12 +566,19 @@ mod tests {
         assert_eq!(lines.len(), 2);
         let mut row: Value = serde_json::from_str(lines[1]).unwrap();
         let hash = row.as_object_mut().unwrap().remove("chain_hash").unwrap();
-        assert_eq!(hash, json!(sha256_hex(canonical_json(&row).unwrap().as_bytes())));
+        assert_eq!(
+            hash,
+            json!(sha256_hex(canonical_json(&row).unwrap().as_bytes()))
+        );
         let _ = fs::remove_dir_all(path.parent().unwrap());
     }
 
     fn lines(path: &Path) -> Vec<String> {
-        fs::read_to_string(path).unwrap().lines().map(str::to_string).collect()
+        fs::read_to_string(path)
+            .unwrap()
+            .lines()
+            .map(str::to_string)
+            .collect()
     }
 
     #[test]
@@ -516,7 +595,8 @@ mod tests {
         let rows = lines(&path);
         assert_eq!(rows.len(), 3, "{rows:?}");
         assert_eq!(rows[1], r#"{"kind":"k","chain_prev":"#);
-        let parsed: Value = serde_json::from_str(&rows[2]).expect("record after the torn line parses alone");
+        let parsed: Value =
+            serde_json::from_str(&rows[2]).expect("record after the torn line parses alone");
         assert_eq!(parsed, after);
         // The torn line gives no head, as in P0AuditLogger: chain_prev is empty.
         assert_eq!(after["chain_prev"], json!(""));
@@ -571,26 +651,59 @@ mod tests {
     }
     #[test]
     fn finite_streaming_sha_matches_independent_boundary_vectors() {
-        let cases=[(55,"9f4390f8d30c2dd92ec9f095b65e2b9ae9b0a925a5258e241c9f1e910f734318"),
-            (56,"b35439a4ac6f0948b6d6f9e3c6af0f5f590ce20f1bde7090ef7970686ec6738a"),
-            (63,"7d3e74a05d7db15bce4ad9ec0658ea98e3f06eeecf16b4c6fff2da457ddc2f34"),
-            (64,"ffe054fe7ae0cb6dc65c3af9b61d5209f439851db43d0ba5997337df154668eb"),
-            (65,"635361c48bb9eab14198e76ea8ab7f1a41685d6ad62aa9146d301d4f17eb0ae0"),
-            (127,"c57e9278af78fa3cab38667bef4ce29d783787a2f731d4e12200270f0c32320a"),
-            (128,"6836cf13bac400e9105071cd6af47084dfacad4e5e302c94bfed24e013afb73e"),
-            (129,"c12cb024a2e5551cca0e08fce8f1c5e314555cc3fef6329ee994a3db752166ae")];
-        for (length,expected) in cases {
-            for stride in [1,7,55,64,65,1024] {
-                let mut hash=Sha256::new();
-                for part in vec![b'a';length].chunks(stride) {hash.update(part).unwrap();}
-                assert_eq!(hash.hex(),expected);assert_eq!(hash.hex(),expected);
+        let cases = [
+            (
+                55,
+                "9f4390f8d30c2dd92ec9f095b65e2b9ae9b0a925a5258e241c9f1e910f734318",
+            ),
+            (
+                56,
+                "b35439a4ac6f0948b6d6f9e3c6af0f5f590ce20f1bde7090ef7970686ec6738a",
+            ),
+            (
+                63,
+                "7d3e74a05d7db15bce4ad9ec0658ea98e3f06eeecf16b4c6fff2da457ddc2f34",
+            ),
+            (
+                64,
+                "ffe054fe7ae0cb6dc65c3af9b61d5209f439851db43d0ba5997337df154668eb",
+            ),
+            (
+                65,
+                "635361c48bb9eab14198e76ea8ab7f1a41685d6ad62aa9146d301d4f17eb0ae0",
+            ),
+            (
+                127,
+                "c57e9278af78fa3cab38667bef4ce29d783787a2f731d4e12200270f0c32320a",
+            ),
+            (
+                128,
+                "6836cf13bac400e9105071cd6af47084dfacad4e5e302c94bfed24e013afb73e",
+            ),
+            (
+                129,
+                "c12cb024a2e5551cca0e08fce8f1c5e314555cc3fef6329ee994a3db752166ae",
+            ),
+        ];
+        for (length, expected) in cases {
+            for stride in [1, 7, 55, 64, 65, 1024] {
+                let mut hash = Sha256::new();
+                for part in vec![b'a'; length].chunks(stride) {
+                    hash.update(part).unwrap();
+                }
+                assert_eq!(hash.hex(), expected);
+                assert_eq!(hash.hex(), expected);
             }
         }
-        let mut hash=Sha256::new();
-        for _ in 0..1000 {hash.update(&[b'a';1000]).unwrap();}
-        assert_eq!(hash.hex(),"cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0");
-        hash.bytes=u64::MAX/8;
+        let mut hash = Sha256::new();
+        for _ in 0..1000 {
+            hash.update(&[b'a'; 1000]).unwrap();
+        }
+        assert_eq!(
+            hash.hex(),
+            "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0"
+        );
+        hash.bytes = u64::MAX / 8;
         assert!(hash.update(b"x").is_err());
     }
-
 }
