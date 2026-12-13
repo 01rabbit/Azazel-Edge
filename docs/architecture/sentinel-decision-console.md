@@ -103,11 +103,29 @@ no longer defaults to `OBSERVE` when neither a decision nor a mode is known.
 
 These fixes are in `sentinel.js` only. The server fills a missing mode with
 `shield` (`azazel_edge_web/app.py`, `mode.current_mode` of the summary), so a
-mode is almost always present and the server-made default can still show as
-STANDBY/SHIELD; changing that default is an API behaviour change for the owner
-to decide. The traffic-control Effect (`visibility only`) and Enforcement
+mode can appear in the posture detail. The in-box node's redirect status now
+comes from the decision record described below. The traffic-control Effect (`visibility only`) and Enforcement
 (`dry-run (advisory)`) rows still state a value when the action is unknown;
 how enforcement state is shown is also left to the owner.
+
+### Local OpenCanary redirect status (Edge #342)
+
+Both the classic SYSTEM fabric and the SENTINEL loop panel read
+`opencanary_redirect` from the existing dashboard bundle. Viewer-authenticated
+`GET /api/opencanary/redirect-status` exposes the same projection. Its source is
+the local controller's decision state. The controller's `apply()` writes that
+decision and audit records, but supplies no independent execution receipt.
+The UI therefore shows an unexpired decision as **Application unconfirmed**.
+**Decision expired** begins at the recorded expiry, **Standby** indicates a
+missing record, and **Unknown** covers invalid or unreadable input and a
+missing bundle field. No state here establishes the external AZ-06 lifecycle.
+
+The projection exposes the declared target IP, decision trace, supplied
+evidence IDs, expiry and remaining seconds at retrieval. Configuration paths
+and unrelated record contents stay private. The retrieval time belongs to the
+reader. The observation time is null because the producer does not provide it.
+Live-application acceptance remains open until there is an authoritative
+confirmation bound to the same target, trace and validity window.
 
 ## Visual design system
 

@@ -1858,7 +1858,7 @@
     }
     function renderSystemFleet(detail) {
         var summary = detail.summary || {}, agg = detail.aggregator || {};
-        var soc = summary.soc_focus || {}, svc = summary.service_health_summary || {}, mode = summary.mode || {};
+        var soc = summary.soc_focus || {};
         var fab = document.getElementById('sysFabric');
         if (!fab) return;
         fab.textContent = '';
@@ -1877,17 +1877,14 @@
             'Edge publishes decisions → STIX/TAXII',
             'Live node link: planned (FY2027+), advisory-only'
         ]));
-        // Deception — in-box subsystem (real state).
-        var oc = String(svc.opencanary || '').toUpperCase();
-        var decActive = (mode.current_mode === 'scapegoat' || mode.current_mode === 'portal');
-        // An unknown mode is UNKNOWN, not a green STANDBY (false-green law).
-        var decStatus = decActive ? 'ENGAGED' : (mode.current_mode ? 'STANDBY' : 'UNKNOWN');
-        var decTone = decActive ? 'is-watch' : (mode.current_mode ? 'is-ok' : 'is-unknown');
-        fab.appendChild(fabricNode('Deception (in-box)', 'OpenCanary + gateway', decStatus, decTone, 'is-capability', [
-            'Mode: ' + upper(mode.current_mode, 'UNKNOWN'),
-            'OpenCanary service: ' + (oc || 'UNKNOWN'),
-            'REDIRECT action decoys suspect traffic'
-        ]));
+        // The service mode and a redirect decision are distinct observations.
+        var local = window.OpenCanaryView.describe(detail.localOpenCanary, true, document.documentElement.lang);
+        var lines = local.rows.map(function (row) { return row.join(' · '); });
+        var decTone = local.status === 'unconfirmed' ? 'is-watch' : 'is-unknown';
+        var ja = (document.documentElement.lang || '').startsWith('ja');
+        lines.push((ja ? 'モード: ' : 'Mode: ') + upper((summary.mode || {}).current_mode, 'UNKNOWN'));
+        lines.push((ja ? 'サービス: ' : 'Service: ') + upper((summary.service_health_summary || {}).opencanary, 'UNKNOWN'));
+        fab.appendChild(fabricNode(local.title, 'AZ-01', local.badge, decTone, 'is-capability', lines));
         // Peer Edge nodes from the aggregator.
         var items = agg.items || [];
         items.slice(0, 4).forEach(function (nd) {
@@ -2042,6 +2039,10 @@
         if (body) body.classList.add('sentinel-fidelity');
         syncTopbarHeight();
         window.addEventListener('resize', syncTopbarHeight);
+        document.addEventListener('azazel:refresh-error', function () {
+            delete lastDetail.localOpenCanary;
+            if (document.body.getAttribute('data-tier-active') === 'system') renderSystemFleet(lastDetail);
+        });
         document.addEventListener('azazel:refresh', function (ev) {
             lastDetail = ev.detail || {};
             syncTopbarHeight(); // attention banners can change topbar height without a resize

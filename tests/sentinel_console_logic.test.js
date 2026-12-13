@@ -257,7 +257,8 @@ function consoleMarkup(catalog) {
     const start = TEMPLATE.indexOf('<nav class="sentinel-tier-nav"');
     const end = TEMPLATE.indexOf('<section class="onboarding-banner"');
     ok(start !== -1 && end > start, 'console markup found in index.html');
-    return TEMPLATE.slice(start, end).replace(/\{\{\s*tr\('([\w.-]+)',\s*'((?:[^'\\]|\\.)*)'\)\s*\}\}/g, function (_m, k, fb) {
+    const markup = TEMPLATE.slice(start, end).replace("{{ url_for('static', filename='edge-field-logo.png') }}", '/static/edge-field-logo.png');
+    return markup.replace(/\{\{\s*tr\('([\w.-]+)',\s*'((?:[^'\\]|\\.)*)'\)\s*\}\}/g, function (_m, k, fb) {
         return (catalog && catalog[k]) || fb;
     });
 }
@@ -269,6 +270,7 @@ function mount(opts) {
     ok(markup.indexOf('{{') === -1 && markup.indexOf('{%') === -1, 'no unrendered template syntax in the console markup');
     dom.parseInto(doc, doc.body, markup);
     dom.install(doc, opts);
+    window.OpenCanaryView = require('../azazel_edge_web/static/opencanary_view.js');
     delete require.cache[SENTINEL];
     const S = require(SENTINEL);   // init() runs against this document
     return { doc: doc, S: S, $: function (id) { return doc.getElementById(id); } };
@@ -667,7 +669,7 @@ function describe(el) { return el.tagName.toLowerCase() + '#' + el.id + '.' + el
         noThrow(function () { renderAll(m.S, d); }, 'renderers on odd payload #' + i);
         if (i === 3) {
             // A hostile label stays text: no element is created from data.
-            eq(m.doc.body.querySelectorAll('img').length, 0, 'data never becomes markup');
+            eq(m.doc.body.querySelectorAll('img').map(img => img.getAttribute('src')).join(','), '/static/edge-field-logo.png', 'data never becomes markup');
             ok(m.$('evList').textContent.indexOf('<img src=x onerror=alert(1)>') !== -1, 'hostile label rendered as literal text');
         }
     });
@@ -808,26 +810,26 @@ function describe(el) { return el.tagName.toLowerCase() + '#' + el.id + '.' + el
 // --- 6. Display strings with and without data (review of #515) -------------
 (function () {
     const m = mount();
-    function deceptionNode() {
-        const n = m.doc.body.querySelectorAll('.fabric-node').filter(function (x) { return x.textContent.indexOf('Deception (in-box)') !== -1; })[0];
-        ok(!!n, 'deception node rendered');
-        return n || m.doc.createElement('div');
-    }
-    function deception(mode) {
-        m.S.renderSystemConsole({ summary: mode === undefined ? {} : { mode: { current_mode: mode } } });
-        const n = deceptionNode();
+    function deception(mode, redirect) {
+        m.S.renderSystemConsole({summary: {mode: {current_mode: mode}}, localOpenCanary: redirect});
+        const n = m.doc.body.querySelectorAll('.fabric-node').find(x => x.textContent.includes('In-box OpenCanary'));
+        ok(!!n, 'local OpenCanary is a separate node');
         return {
             status: n.querySelector('.fabric-node__status').textContent,
-            mode: n.querySelectorAll('.fabric-node__line').map(function (l) { return l.textContent; }).filter(function (t) { return t.indexOf('Mode: ') === 0; })[0],
+            lines: n.querySelectorAll('.fabric-node__line').map(l => l.textContent),
             green: n.classList.contains('status-ok')
         };
     }
-    let d = deception('shield');
-    eq(d.status, 'STANDBY', 'deception shield -> STANDBY'); eq(d.mode, 'Mode: SHIELD', 'deception Mode: SHIELD'); ok(d.green, 'shield standby is ok');
-    d = deception('scapegoat');
-    eq(d.status, 'ENGAGED', 'deception scapegoat -> ENGAGED'); eq(d.mode, 'Mode: SCAPEGOAT', 'deception Mode: SCAPEGOAT'); ok(!d.green, 'engaged is not green');
-    d = deception(undefined);
-    eq(d.status, 'UNKNOWN', 'deception without mode -> UNKNOWN'); eq(d.mode, 'Mode: UNKNOWN', 'deception Mode: UNKNOWN'); ok(!d.green, 'unknown deception not green');
+    let d = deception('shield', {status: 'standby'});
+    eq(d.status, 'Standby', 'absent decision record is standby');
+    ok(d.lines.includes('Mode: SHIELD'), 'posture remains visible separately');
+    d = deception('scapegoat', {status: 'unconfirmed', remaining_seconds: 23, target_ip: '192.0.2.5'});
+    eq(d.status, 'Application unconfirmed', 'mode and decision cannot confirm application');
+    ok(d.lines.includes('Decision TTL at read · 23 s'), 'remaining decision time shown');
+    ok(!d.green, 'unconfirmed is not green');
+    d = deception('portal', undefined);
+    eq(d.status, 'Unknown', 'older bundle fields remain unknown despite engaged posture');
+    ok(!d.green, 'missing data not green');
 
     function kv(id) {
         const out = {};
@@ -1117,7 +1119,7 @@ function describe(el) { return el.tagName.toLowerCase() + '#' + el.id + '.' + el
         '<script>evil</script>': field('10.0.0.5 secret-token')
     });
     m.S.renderMioLiveAuxiliary(current(hostile));
-    eq(m.doc.body.querySelectorAll('img').length, 0, 'hostile source value never becomes markup');
+    eq(m.doc.body.querySelectorAll('img').map(img => img.getAttribute('src')).join(','), '/static/edge-field-logo.png', 'hostile source value never becomes markup');
     ok(m.$('mioSourceObserved').textContent.indexOf('<img') === -1, 'hostile markup-like source value rejected by label rule');
     ok(m.$('mioSourceObserved').textContent.indexOf('ts=ok') === -1 && m.$('mioSourceUnavailable').textContent.indexOf('ts') !== -1,
         'non-timestamp ts value rejected and listed as unavailable');
@@ -1320,7 +1322,7 @@ function describe(el) { return el.tagName.toLowerCase() + '#' + el.id + '.' + el
         eq(row(), 'notify / mode unavailable / planned_not_applied / edge-9', 'unlisted mode shows unavailable');
         m.S.renderMioLiveAuxiliary(build(1000, {mode: '<img src=x onerror=alert(1)>'}, {edge_mode: '<img src=x onerror=alert(1)>'}));
         eq(row(), 'notify / mode unavailable / planned_not_applied / edge-9', 'hostile mode shows unavailable');
-        eq(m.doc.body.querySelectorAll('img').length, 0, 'hostile mode never becomes markup');
+        eq(m.doc.body.querySelectorAll('img').map(img => img.getAttribute('src')).join(','), '/static/edge-field-logo.png', 'hostile mode never becomes markup');
         // A missing mode can never match the binding, so the row is the uncorrelated last report.
         const noMode = build(1000, null, {edge_mode: undefined}); delete noMode.edge_event.mode;
         m.S.renderMioLiveAuxiliary(noMode);

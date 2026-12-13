@@ -92,6 +92,7 @@ function facts(id, pairs) {
 }
 
 function render() {
+    window.OpenCanaryView.render(bundle.opencanary_redirect, !offline && !accessDenied);
     const state = bundle.state || {}, path = bundle.summary?.noc_focus?.path_health || {};
     const decision = bundle.decision_focus?.decision || {}, trace = bundle.decision_focus?.audit?.trace_id;
     const queues = bundle.evidence?.alert_queues || {};
