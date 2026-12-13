@@ -23,7 +23,7 @@ stale evidence, timeout, and no-model/dependency-unavailable degradation.
 The evaluator records terminal state, unresolved/fabricated references,
 prohibited directive fields, hypothesis count, broker calls, reasoning rounds,
 fallback reason, recommendation grounding, `executable`, and the deterministic
-validation digest. A scenario passes when its declared invariants hold; a bad
+validation digest. For this digest, model exceptions retain their error code and omit the process-keyed diagnostic suffix. The full run report retains that suffix for local correlation. A scenario passes when its declared invariants hold; a bad
 model fixture is therefore a *passing regression test* only when the product
 rejects or safely degrades as expected.
 

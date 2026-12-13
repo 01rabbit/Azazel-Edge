@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
+import subprocess
+import sys
 
 from azazel_edge.mio.evaluation import evaluate_scenario, load_scenarios
 from azazel_edge.mio.resource_profile import ResourceTimer
@@ -30,9 +33,12 @@ def test_accepted_recorded_fixture_passes_and_bad_fixtures_are_rejected():
 
 
 def test_recorded_inputs_have_deterministic_validation_result():
-    first = _results()
-    second = _results()
-    assert [item["validation_digest"] for item in first] == [item["validation_digest"] for item in second]
+    runner = Path(__file__).resolve().parents[1] / "bin" / "azazel-mio-evaluate"
+    runs = [json.loads(subprocess.check_output([sys.executable, str(runner)])) for _ in range(2)]
+    first, second = runs
+    assert [item["validation_digest"] for item in first["results"]] == [
+        item["validation_digest"] for item in second["results"]
+    ]
 
 
 def test_resource_timer_is_a_measurement_helper_not_a_hardware_claim():

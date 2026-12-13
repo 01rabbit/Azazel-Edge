@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
 import json
+import re
 from typing import Any, Mapping
 
 from .broker import CapabilityBroker, CapabilitySpec
@@ -110,6 +111,15 @@ def _metrics(outcome: ReasoningOutcome, model_calls: int) -> dict[str, Any]:
     }
 
 
+def _validation_error(error: str) -> str:
+    # A process-keyed tag correlates diagnostics only within one run.
+    # Keep every other error, including reference validation details, verbatim.
+    return re.sub(
+        r"^(model_(?:dependency_unavailable|hypothesis_error|hypothesis_update_error|gap_error|recommend_error)):h:[0-9a-f]{16}$",
+        r"\1", error,
+    )
+
+
 def evaluate_scenario(scenario: EvaluationScenario, *, fixture_root: Path) -> dict[str, Any]:
     """Replay one recorded scenario and compare only declared invariants."""
     source = json.loads((fixture_root / scenario.frame_fixture).read_text(encoding="utf-8"))
@@ -140,7 +150,11 @@ def evaluate_scenario(scenario: EvaluationScenario, *, fixture_root: Path) -> di
             checks[key] = actual in expected
         else:
             checks[key] = actual == expected
-    canonical = json.dumps({"metrics": metrics, "errors": list(outcome.errors)}, sort_keys=True, separators=(",", ":"))
+    validation = {
+        "metrics": {**metrics, "fallback_reason": _validation_error(metrics["fallback_reason"])},
+        "errors": [_validation_error(error) for error in outcome.errors],
+    }
+    canonical = json.dumps(validation, sort_keys=True, separators=(",", ":"))
     return {"scenario_id": scenario.scenario_id, "mode": scenario.mode, "passed": all(checks.values()),
             "checks": checks, "metrics": metrics, "errors": list(outcome.errors),
             "validation_digest": sha256(canonical.encode("utf-8")).hexdigest()}
