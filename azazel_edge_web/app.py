@@ -2677,7 +2677,7 @@ def _dashboard_summary_payload(state: Dict[str, Any], metrics: Dict[str, Any], a
             "suricata_warning": _as_int(state.get("suricata_warning"), 0),
         },
         "mode": {
-            "current_mode": str(mode.get("current_mode") or "shield"),
+            "current_mode": str(mode.get("current_mode") or "unknown"),
             "last_change": str(mode.get("last_change") or ""),
             "requested_by": str(mode.get("requested_by") or ""),
         },
@@ -2709,7 +2709,7 @@ def _dashboard_summary_payload(state: Dict[str, Any], metrics: Dict[str, Any], a
             network_health=network_health,
         ),
         "command_strip": {
-            "current_mode": str(mode.get("current_mode") or "shield"),
+            "current_mode": str(mode.get("current_mode") or "unknown"),
             "current_risk": str(state.get("user_state") or ""),
             "current_uplink": str(state.get("up_if") or ""),
             "internet_reachability": str(connection.get("internet_check") or ""),
@@ -4224,7 +4224,8 @@ def get_monitoring_state() -> Dict[str, str]:
 def get_mode_state() -> Dict[str, Any]:
     """Return gateway mode status from control daemon, with file fallback."""
     daemon_payload = send_control_command_with_params("mode_status", {})
-    if daemon_payload.get("ok") and isinstance(daemon_payload.get("mode"), dict):
+    daemon_mode = daemon_payload.get("mode")
+    if daemon_payload.get("ok") and isinstance(daemon_mode, dict) and daemon_mode.get("current_mode") in ("shield", "portal", "scapegoat"):
         return daemon_payload
 
     fallback_paths = mode_state_candidates()
@@ -4233,11 +4234,11 @@ def get_mode_state() -> Dict[str, Any]:
             if not path.exists():
                 continue
             payload = json.loads(path.read_text(encoding="utf-8"))
-            if isinstance(payload, dict):
+            if isinstance(payload, dict) and str(payload.get("current_mode") or "").lower() in ("shield", "portal", "scapegoat"):
                 return {
                     "ok": True,
                     "mode": {
-                        "current_mode": str(payload.get("current_mode", "shield")).lower(),
+                        "current_mode": str(payload["current_mode"]).lower(),
                         "last_change": str(payload.get("last_change", "")),
                         "requested_by": str(payload.get("requested_by", "")),
                         "config_hash": str(payload.get("config_hash", "")),
@@ -4250,7 +4251,7 @@ def get_mode_state() -> Dict[str, Any]:
     return {
         "ok": False,
         "mode": {
-            "current_mode": "shield",
+            "current_mode": "unknown",
             "last_change": "",
             "requested_by": "",
             "config_hash": "",

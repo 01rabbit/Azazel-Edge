@@ -1487,3 +1487,17 @@ class DashboardDataContractTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+def test_missing_mode_sources_do_not_report_shield(monkeypatch, tmp_path):
+    import azazel_edge_web.app as web
+    state_file = tmp_path / "mode.json"
+    monkeypatch.setattr(web, "mode_state_candidates", lambda: [state_file])
+    monkeypatch.setattr(web, "send_control_command_with_params", lambda *_: {"ok": False})
+    for payload in (None, "{}", '{"current_mode":null}', '{"current_mode":"unknown"}'):
+        if payload is not None:
+            state_file.write_text(payload)
+        result = web.get_mode_state()
+        assert result["ok"] is False
+        assert result["mode"]["current_mode"] == "unknown"
+    state_file.write_text('{"current_mode":"shield"}')
+    assert web.get_mode_state()["mode"]["current_mode"] == "shield"
