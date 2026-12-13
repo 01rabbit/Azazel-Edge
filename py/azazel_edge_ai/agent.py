@@ -32,7 +32,7 @@ if str(PY_ROOT) not in sys.path:
 from azazel_edge.decision_layers import DecisionLayers
 from azazel_edge.ai_governance import AIGovernance
 from azazel_edge_ai.mio_live_auxiliary import LiveMioAuxiliary, MAX_RESULT_BYTES
-from azazel_edge_ai.mio_knowledge_lane import LiveMioKnowledgeLane
+from azazel_edge_ai.mio_knowledge_lane import LiveMioKnowledgeLane, sentinel_context_summary
 from azazel_edge_ai.mio_model_lane import (LiveMioModelLane, MioModelFailure, bounded_call_timings,
                                            bounded_truncated_count, bounded_usage,
                                            bounded_validation_diagnostic)
@@ -2832,8 +2832,11 @@ def _project_mio_knowledge(frame_payload, response, deadline, stale_check):
     if not isinstance(projection, dict):
         return None
     # Core-validated public identifiers and measured freshness only. No state/action.
-    return {key: projection[key] for key in ('claim_status', 'attack_techniques',
+    receipt = {key: projection[key] for key in ('claim_status', 'attack_techniques',
         'source_groups', 'source_freshness', 'trust') if key in projection}
+    if os.environ.get('AZAZEL_SENTINEL_KNOWLEDGE_ENABLED') == '1':
+        receipt['sentinel_context'] = sentinel_context_summary(response)
+    return receipt
 
 
 LIVE_MIO_KNOWLEDGE_LANE = LiveMioKnowledgeLane(
@@ -3143,6 +3146,13 @@ def _update_ui_snapshot(advisory: Dict[str, Any], count_suricata: bool = True) -
         }
     mio["knowledge_analysis"] = LIVE_MIO_KNOWLEDGE_LANE.snapshot()
     mio["model_analysis"] = LIVE_MIO_MODEL_LANE.snapshot()
+    # Drop the optional console extension first if it would displace an existing lane.
+    knowledge_lane = mio["knowledge_analysis"]
+    knowledge_projection = knowledge_lane.get("projection")
+    if (isinstance(knowledge_projection, dict) and "sentinel_context" in knowledge_projection
+            and len(json.dumps(mio, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("ascii")) > MAX_RESULT_BYTES):
+        knowledge_projection.pop("sentinel_context", None)
+        knowledge_lane.pop("retrieved_at", None)
     # Keep the combined persisted envelope under the same cap after adding the
     # separately paced model lane. If needed, retain measurements but drop prose.
     if len(json.dumps(mio, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("ascii")) > MAX_RESULT_BYTES:

@@ -50,6 +50,7 @@ from azazel_edge_web.io_helpers import (
     _tail_jsonl,
     _write_json_file,
 )
+from azazel_edge_web.knowledge_receipt import sentinel_knowledge_advisory
 from azazel_edge_web.auth import (
     _audit_authz_event,
     _authenticate_request,
@@ -6373,6 +6374,7 @@ def api_dashboard_bundle():
                 "activity": activity,
                 "decision_focus": decision_focus,
                 "decision_traces": decision_traces,
+                "knowledge_advisory": sentinel_knowledge_advisory(state.get("mio_auxiliary"), state_payload.get("mio_auxiliary")),
                 "state": state_payload,
                 "topolite_seed_mode": topolite_response,
                 "mattermost": mattermost,

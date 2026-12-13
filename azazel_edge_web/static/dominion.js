@@ -95,6 +95,7 @@ function render() {
     window.OpenCanaryView.render(bundle.opencanary_redirect, !offline && !accessDenied);
     const state = bundle.state || {}, path = bundle.summary?.noc_focus?.path_health || {};
     const decision = bundle.decision_focus?.decision || {}, trace = bundle.decision_focus?.audit?.trace_id;
+    window.renderSentinelKnowledge(bundle.knowledge_advisory, {offline, accessDenied});
     const queues = bundle.evidence?.alert_queues || {};
     const count = Number.isInteger(queues.now?.count) && queues.now.count >= 0 ? queues.now.count : null;
     const epoch = state.snapshot_epoch;
