@@ -8,6 +8,7 @@
 <title>Azazel-Edge · SENTINEL</title>
 <link rel="icon" type="image/png" href="/static/edge-field-logo.png">
 <link rel="stylesheet" href="/static/dominion.css">
+<script src="/static/az06_peer.js" defer></script>
 <script src="/static/dominion.js" defer></script>
 </head>
 <body data-poll-ms="{{ ui_poll_ms }}">
@@ -153,7 +154,9 @@ SOFTWARE.
       <h2>連携ループ</h2><div id="chain" class="aw-row"></div>
     </section>
     {% for key in ['soc','noc','loop','sustainment','recovery','mio'] %}
-    <section role="tabpanel" id="panel-{{ key }}" aria-labelledby="tab-{{ key }}" hidden><article class="card"><dl class="kv"></dl></article></section>
+    <section role="tabpanel" id="panel-{{ key }}" aria-labelledby="tab-{{ key }}" hidden><article class="card"><dl class="kv"></dl></article>
+      {% if key == 'loop' %}<article id="az06-peer" class="card"><h3>{{ '外部 AZ-06' if ui_lang == 'ja' else 'External AZ-06' }}</h3><dl class="kv"></dl></article>{% endif %}
+    </section>
     {% endfor %}
     <section id="analyst" class="card" hidden><h3>観測の詳細</h3><dl class="kv"></dl></section>
   </main>

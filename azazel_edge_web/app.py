@@ -6225,32 +6225,10 @@ def _deception_az06_payload() -> Dict[str, Any]:
     except Exception:
         shadow_ready = False
 
-    advisory: Dict[str, Any] = {"available": False, "reason": "unconfigured", "detail": None, "advisory": None}
-    try:
-        base_url = str(os.environ.get("AZ_KNOWLEDGE_BASE_URL", "")).strip()
-        env_id = (
-            str(os.environ.get("AZAZEL_DECEPTION_ENVIRONMENT_ID", "")).strip()
-            or str(os.environ.get("AZAZEL_NODE_ID", "")).strip()
-            or "edge-local"
-        )
-        if base_url:
-            from azazel_edge.deception_effectiveness_client import (
-                EffectivenessAdvisoryReader,
-                KnowledgeAuthConfig,
-                OptionalEffectivenessAdvisorySource,
-            )
+    from azazel_edge.integrations.az06_dashboard_advisory import effectiveness_cache
+    from azazel_edge.integrations.az06_peer_observation import peer_status
 
-            reader = EffectivenessAdvisoryReader(base_url, auth=KnowledgeAuthConfig.from_env())
-            result = OptionalEffectivenessAdvisorySource(reader).consult(env_id)
-            advisory = {
-                "available": bool(result.available),
-                "reason": str(result.reason or ""),
-                "detail": result.detail,
-                "advisory": result.advisory if result.available else None,
-            }
-    except Exception:
-        advisory = {"available": False, "reason": "error", "detail": None, "advisory": None}
-
+    advisory = effectiveness_cache.snapshot()
     # Live-activation readiness. Integration mode today is shadow/replay only (no
     # attacker-facing containers). These are the preconditions the doc lists for
     # moving beyond shadow-only; only the two the WebUI can actually observe are
@@ -6269,6 +6247,7 @@ def _deception_az06_payload() -> Dict[str, Any]:
         "mode": "shadow_only",
         "enforcement_applied": False,
         "shadow_evaluator_ready": shadow_ready,
+        "peer": peer_status(),
         "effectiveness_advisory": advisory,
         "authority": {
             "edge": "decide / enforce / activation / expiry / heartbeat / terminate",
