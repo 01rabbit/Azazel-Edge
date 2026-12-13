@@ -202,7 +202,7 @@ install -m 0644 "$REPO_ROOT/azazel_edge_web/app.py" /opt/azazel-edge/azazel_edge
 install -m 0644 "$REPO_ROOT/azazel_edge_web/knowledge_receipt.py" /opt/azazel-edge/azazel_edge_web/knowledge_receipt.py
 install -m 0644 "$REPO_ROOT/azazel_edge_web/auth.py" /opt/azazel-edge/azazel_edge_web/auth.py
 install -m 0644 "$REPO_ROOT/azazel_edge_web/io_helpers.py" /opt/azazel-edge/azazel_edge_web/io_helpers.py
-install -m 0644 "$REPO_ROOT/azazel_edge_web/static/"*.css "$REPO_ROOT/azazel_edge_web/static/"*.js /opt/azazel-edge/azazel_edge_web/static/
+install -m 0644 "$REPO_ROOT/azazel_edge_web/static/"*.css "$REPO_ROOT/azazel_edge_web/static/"*.js "$REPO_ROOT/azazel_edge_web/static/edge-field-logo.png" /opt/azazel-edge/azazel_edge_web/static/
 install -m 0644 "$REPO_ROOT/azazel_edge_web/templates/"*.html /opt/azazel-edge/azazel_edge_web/templates/
 install -m 0644 "$REPO_ROOT/py/azazel_edge_menu.py" /opt/azazel-edge/py/azazel_edge_menu.py
 install -m 0644 "$REPO_ROOT/py/azazel_edge_status.py" /opt/azazel-edge/py/azazel_edge_status.py

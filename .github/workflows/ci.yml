@@ -959,7 +959,10 @@ jobs:
       - name: Stage root-owned isolated lab runtime
         run: |
           sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT,RUNNER_OS /usr/bin/python3 -I .github/scripts/ubuntu_apt_mirror.py
-          sudo apt-get update -qq
+          # This lab only installs Ubuntu packages. Use Noble's signed archive
+          # sources without polling unrelated preinstalled vendor repositories.
+          test -s /etc/apt/sources.list.d/ubuntu.sources
+          sudo apt-get update -qq -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-
           sudo apt-get install -y -qq python3-venv
           if [ '${{ matrix.flavor }}' != baseline ]; then
             sudo apt-get install -y -qq apparmor apparmor-utils libapparmor1
