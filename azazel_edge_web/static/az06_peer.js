@@ -16,8 +16,20 @@ function renderAz06Peer(peer, offline) {
         shadow_terminated: word('シャドー終了の模擬結果','Simulated termination')
     };
     const label = status => states[status] || states.unobserved;
-    const mount = document.getElementById('az06-peer');
-    if (!mount) return;
+    let mount = document.getElementById('az06-peer');
+    if (!mount) {
+        const panel = document.getElementById('panel-loop');
+        if (!panel) return;
+        mount = document.createElement('article');
+        mount.className = 'card';
+        mount.id = 'az06-peer';
+        const heading = document.createElement('h3');
+        heading.textContent = word('外部 AZ-06', 'External AZ-06');
+        const facts = document.createElement('dl');
+        facts.className = 'kv';
+        mount.append(heading, facts);
+        panel.append(mount);
+    }
     const lifecycle = peer?.lifecycle;
     const rows = [
         [word('観測状態','Observation status'), offline ? word('取得できません','Unavailable') : label(peer?.status)],
