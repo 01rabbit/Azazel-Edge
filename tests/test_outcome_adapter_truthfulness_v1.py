@@ -96,3 +96,15 @@ class AdapterTruthfulnessTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_completion_time_requires_successful_provider_readback_timestamp():
+    event = rust_event()
+    meta = event["enforcement"]["metadata"]
+    for epoch in (None, False, "123", -1, 0, float("inf"), 10**400):
+        meta["apply_confirmed_epoch"] = epoch
+        assert from_rust_event(event).execution.completed_at == ""
+    meta["apply_confirmed_epoch"] = 1787702400.25
+    assert from_rust_event(event).execution.completed_at == "2026-08-26T00:00:00.250000+00:00"
+    event["enforcement"]["mode"] = "dry_run"
+    assert from_rust_event(event).execution.completed_at == ""

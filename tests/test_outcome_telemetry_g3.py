@@ -291,6 +291,35 @@ class OutcomeTelemetryCollectorTests(unittest.TestCase):
         self.assertIn("mechanism_postcondition_not_observed", codes)
         self.assertTrue(outcome.telemetry_coverage["policy_ref"].startswith("telemetry-policy:"))
 
+    def test_provider_completion_is_retained_alongside_collector_receipt(self) -> None:
+        collector = self._collector()
+        event = rust_event(ts="1970-01-01T00:16:38Z", trace="decision-a")
+        event["enforcement"]["metadata"]["apply_confirmed_epoch"] = 999.5
+        self.assertTrue(collector.observe_event(event, observed_epoch=1000.0))
+        outcome, = collector.finalize_due(epoch=1003.1)
+        self.assertEqual(outcome.observation_window["provider_completed_at"], "1970-01-01T00:16:39.500000+00:00")
+        self.assertEqual(outcome.observation_window["action_observed_epoch"], 1000.0)
+        self.assertNotIn("provider_execution_timestamp_unavailable", [row["code"] for row in outcome.confounders])
+
+        from dataclasses import replace
+        from unittest.mock import Mock
+        import json
+        from azazel_edge.outcome.adapter import from_rust_event
+        from azazel_edge.outcome.reaction_export import offer_observed_window
+
+        receipt = from_rust_event(event).execution
+        queue = Mock()
+        queue.offer.return_value = True
+        keys = {"edge_id": "edge1", "session_key": "synthetic-session"}
+        self.assertFalse(offer_observed_window(queue, replace(receipt, execution_id="other"), outcome, **keys))
+        queue.offer.assert_not_called()
+        self.assertTrue(offer_observed_window(queue, receipt, outcome, **keys))
+        record = json.loads(queue.offer.call_args.args[0])
+        self.assertEqual(record["reaction"], "unknown")
+        self.assertEqual(record["reaction_window_s"], 3)
+        self.assertIn(outcome.outcome_id, record["evidence_refs"])
+        self.assertNotIn("10.0.0.8", str(record))
+
     def test_no_policy_for_action_means_no_observation(self) -> None:
         collector = self._collector()
         self.assertFalse(

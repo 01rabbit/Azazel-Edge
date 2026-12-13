@@ -1507,10 +1507,14 @@ fn maybe_enforce_with<A: Applier>(
         false
     };
     let ledger_state = if confirmed {
+        let confirmed_at = now_epoch();
+        if confirmed_at > 0.0 {
+            redirect_meta["apply_confirmed_epoch"] = json!(confirmed_at);
+        }
         match activate_release_task(
             &cfg.defense_release_ledger_path,
             &admitted.task_id,
-            now_epoch(),
+            confirmed_at,
         ) {
             Ok(_) => "active",
             Err(error) => {
@@ -4404,6 +4408,7 @@ mod tests {
         let applier = FakeApplier::ok();
         let outcome = maybe_enforce_with(&other_port, &decide_defense(&other_port), &cfg, &applier);
         assert_eq!(outcome.result, "applied", "{outcome:?}");
+        assert!(outcome.metadata["apply_confirmed_epoch"].as_f64().unwrap() > 0.0);
         assert_eq!(applier.applied().len(), 1);
         assert!(applier.applied()[0]
             .join(" ")

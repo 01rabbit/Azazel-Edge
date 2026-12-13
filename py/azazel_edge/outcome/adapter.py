@@ -218,11 +218,14 @@ def _epoch_iso(value: Any) -> str:
         return ""
     try:
         epoch = float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return ""
     if not math.isfinite(epoch) or epoch < 0.0:
         return ""
-    return datetime.fromtimestamp(epoch, tz=timezone.utc).isoformat()
+    try:
+        return datetime.fromtimestamp(epoch, tz=timezone.utc).isoformat()
+    except (OverflowError, OSError, ValueError):
+        return ""
 
 
 def from_rust_event(event: Mapping[str, Any]) -> ShadowRecordBundle:
@@ -270,6 +273,12 @@ def from_rust_event(event: Mapping[str, Any]) -> ShadowRecordBundle:
     if isinstance(errors, list) and errors:
         error_code = "provider_command_failure"
 
+    confirmed_at = ""
+    if status is ExecutionStatus.APPLIED and action in _DISRUPTIVE_ACTIONS:
+        epoch = _as_mapping(enforcement.get("metadata")).get("apply_confirmed_epoch")
+        if type(epoch) in (int, float) and epoch > 0:
+            confirmed_at = _epoch_iso(epoch)
+
     receipt = ActionExecutionReceipt(
         incident_id=incident_id,
         decision_id=decision_id,
@@ -288,7 +297,7 @@ def from_rust_event(event: Mapping[str, Any]) -> ShadowRecordBundle:
         status=status,
         requested_at=ts,
         started_at="",
-        completed_at="",
+        completed_at=confirmed_at,
         expires_at=expires_at,
         reversible=bool(rollback_plan),
         release_ref=release_ref,
