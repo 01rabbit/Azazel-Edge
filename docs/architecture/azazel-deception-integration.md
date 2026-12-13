@@ -76,3 +76,28 @@ AZ-06 may use LLM assistance during package preparation, but Edge never accepts 
 ## Integrated functional test
 
 `tools/edge_integration_functional_test.py` drives this integration end-to-end from Edge against a locally-running AZ-06 shadow server and Azazel-Knowledge — covering both the shadow/replay + heartbeat seam and the advisory-only effectiveness loop (AZ-06 facts → Edge relay → Knowledge advisory). See [edge-integration-functional-test.md](edge-integration-functional-test.md) for the harness and the local startup procedures for each peer system.
+
+## External peer in SENTINEL
+
+The viewer dashboard bundle extends `deception_az06.peer` with a local
+read-only projection for one configured external node. The loop tab identifies
+the node separately from the in-box OpenCanary. No viewer request contacts the
+AZ-06 host. The optional preexisting effectiveness-advisory lookup refreshes in
+a single background worker per web process, with a 30-second cache.
+
+Projection is disabled by default. To observe an existing **shadow** deployment,
+the verified Edge shadow client and WebUI must share `AZ06_NODE_ID` and
+`AZ06_OBSERVATION_DIR`. Provision a directory writable by the authenticated
+producer, group-readable by the web process, and inaccessible to untrusted
+writers. Use a setgid producer directory for group inheritance. The producer
+atomically replaces bounded 0640 summaries; the viewer only reads them.
+No new service, endpoint credential, authority or connection is provisioned.
+A fresh deployment with no producer reports unobserved.
+
+The heartbeat and reconciliation expire after 90 seconds. The lifecycle row
+is the last *simulated* result and carries its original observation time,
+environment and decision reference. Receipt time and AZ-06 observation time
+are distinct. A mismatch, invalid record or failed contact is explicit. An
+old heartbeat never proves a live workload, even when a historical shadow
+result was accepted. A live display awaits #325/#358 and a trustworthy bound
+live receipt; the current source accepts only descriptive shadow responses.

@@ -34,6 +34,7 @@ from collections.abc import Callable, Iterable
 from datetime import datetime, timezone
 from typing import Any
 
+from azazel_edge.integrations.az06_peer_observation import record_shadow_response, record_shadow_failure
 from azazel_edge.deception_shadow import evaluate_az06_shadow, fabric_available
 
 REQUEST_SCHEMA = "az06-shadow-request/v0.1"
@@ -111,8 +112,15 @@ class Az06ShadowClient:
             with urllib.request.urlopen(http_request, timeout=self.timeout_seconds) as raw:
                 response = json.loads(raw.read().decode("utf-8"))
         except (OSError, ValueError) as exc:
+            status = "unreachable" if isinstance(exc, OSError) else "invalid"
+            record_shadow_failure(self.az06_node_id, action, status)
             raise ShadowTransportError(f"shadow transport failed: {exc}") from exc
-        self._verify_response(envelope, response)
+        try:
+            self._verify_response(envelope, response)
+        except ShadowTransportError:
+            record_shadow_failure(self.az06_node_id, action, "invalid")
+            raise
+        record_shadow_response(self.az06_node_id, action, envelope["payload"], response)
         return response
 
     def _verify_response(self, envelope: dict[str, Any], response: Any) -> None:

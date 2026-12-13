@@ -98,6 +98,7 @@ function render() {
     const queues = bundle.evidence?.alert_queues || {};
     const count = Number.isInteger(queues.now?.count) && queues.now.count >= 0 ? queues.now.count : null;
     const epoch = state.snapshot_epoch;
+    renderAz06Peer(bundle.deception_az06?.peer, offline);
     const age = Date.now()/1000 - epoch;
     const fresh = typeof epoch === 'number' && age >= -5 && age <= 30 && bundle.health?.stale_flags?.snapshot === false && !bundle.summary?.command_strip?.stale_warning;
     const status = accessDenied ? '認証を確認' : offline ? '接続断' : !epoch ? '未測定' : fresh ? '最新' : '鮮度を確認';
