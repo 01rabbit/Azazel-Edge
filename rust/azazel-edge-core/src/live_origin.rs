@@ -369,8 +369,12 @@ mod tests {
         let (send, recv) = UnixStream::pair().unwrap();
         let capture = start(send,"b".repeat(32)).unwrap();
         drop(recv);
+        // Build the large event once: the bound below is about record()
+        // never blocking its caller, not about this test's own allocations,
+        // which alone could pass 2 s on a loaded or emulated runner.
+        let large = json!({"x": "z".repeat(59000)});
         let before = std::time::Instant::now();
-        for _ in 0..1000 { capture.record("decision_execution", &json!({"x": "z".repeat(59000)})); }
+        for _ in 0..1000 { capture.record("decision_execution", &large); }
         assert!(before.elapsed() < Duration::from_secs(2));
         assert!(capture.failed.load(Ordering::SeqCst));
         let (send, _recv) = UnixStream::pair().unwrap();
@@ -486,7 +490,12 @@ mod tests {
         let (capture, rx, mut recv) = stalled_capture(1);
         // Model an independently scheduled worker that emits End/EOF before
         // delivering its local acknowledgement. These facts are separate.
+        // The ack is held until finish_with has timed out (a channel, not a
+        // sleep), and the budget leaves the worker ample time to write End
+        // first: with 10 ms a late-scheduled worker lost the race, fail()
+        // shut the socket and the test panicked instead of testing anything.
         let mut writer = capture.shutdown.try_clone().unwrap();
+        let (release, released) = sync_channel::<()>(1);
         let worker = thread::spawn(move || {
             if let Message::End(ack) = rx.recv().unwrap() {
                 frame(&mut writer, &"a".repeat(32), 1, "session_start", lifecycle("start", true, None)).unwrap();
@@ -494,11 +503,12 @@ mod tests {
                     "produced":0,"admitted":0,"enqueued":0,"written":0,"dropped":0,"inflight":0
                 })))).unwrap();
                 writer.shutdown(Shutdown::Write).unwrap();
-                thread::sleep(Duration::from_millis(30));
+                released.recv().unwrap();
                 let _ = ack.try_send(true);
             }
         });
-        assert!(!capture.finish_with(Duration::from_millis(10)));
+        assert!(!capture.finish_with(Duration::from_millis(500)));
+        release.send(()).unwrap();
         let mut bytes = String::new();
         use std::io::Read;
         recv.read_to_string(&mut bytes).unwrap();
