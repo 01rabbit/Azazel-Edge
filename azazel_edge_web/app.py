@@ -39,6 +39,8 @@ from typing import Dict, Any, Optional, Iterator, Tuple, List
 from urllib.request import Request, urlopen
 from urllib.parse import quote
 
+from azazel_edge.explanations.mio_operator import reasoning_view, message_summary
+
 from azazel_edge_web.knowledge_receipt import operator_mio_payload
 
 from azazel_edge_web.io_helpers import (
@@ -3874,6 +3876,8 @@ def _format_mattermost_ai_response(
                 lines.append(
                     f"- `{item.get('runbook_id', '-')}` [{review.get('final_status', '-')}] {item.get('title', '-')}"
                 )
+    if isinstance(ai_result, dict) and ai_result.get("operator_reasoning_summary"):
+        lines.append(ai_result["operator_reasoning_summary"])
     return "\n".join(lines)[:3000]
 
 
@@ -3947,6 +3951,11 @@ def _enrich_ai_result(
             result["user_message"] = localize_runbook_user_message(runbook, lang=lang_norm)[:160]
         except Exception:
             pass
+    # This describes the gateway snapshot separately from the operator's question.
+    # Never join a manual query to the latest reasoning cycle by proximity.
+    auxiliary = read_state().get("mio_auxiliary")
+    result["operator_reasoning_summary"] = message_summary(
+        reasoning_view(auxiliary, operator_mio_payload(auxiliary)), lang_norm)
     existing_rationale = _string_list(result.get("rationale"), limit=4)
     result["rationale"] = existing_rationale if existing_rationale else _assist_rationale(result)
     handoff = result.get("handoff") if isinstance(result.get("handoff"), dict) else {}
@@ -5017,6 +5026,20 @@ def api_decision_trace():
     report, error = _decision_trace_request()
     if error is not None:
         return error
+    if request.args.get("include_mio") == "1":
+        # A client supplies only the Edge trace. Load the live, validated
+        # envelope again to resolve its M.I.O. trace/frame internally.
+        auxiliary = read_state().get("mio_auxiliary")
+        view = reasoning_view(auxiliary, operator_mio_payload(auxiliary))
+        selected = request.args.getlist("trace_id")
+        history = {"status": "unbound", "cycles": []}
+        if len(selected) == 1 and selected[0] == view.get("edge_trace_id"):
+            try:
+                from azazel_edge.mio.operator_history import read_history
+                history = read_history(view.get("mio_trace_id"), view.get("frame_id"))
+            except (ImportError, OSError):
+                history = {"status": "unavailable", "cycles": []}
+        report["mio_history"] = history
     response = jsonify(report)
     response.headers["Cache-Control"] = "no-store"
     return response, 200
@@ -6382,6 +6405,7 @@ def api_dashboard_bundle():
             {
                 "ok": True,
                 "summary": summary,
+                "mio_reasoning": reasoning_view(state.get("mio_auxiliary"), state_payload.get("mio_auxiliary")),
                 "actions": actions,
                 "health": health,
                 "evidence": evidence,

@@ -117,6 +117,7 @@ function render() {
     byId('stamp').textContent = label('observed_prefix') + stamp;
     byId('conn').textContent = status;
     const cpu = Number.isFinite(state.cpu_percent) && state.cpu_percent > 0 && state.cpu_percent <= 100 ? state.cpu_percent + '%' : missing;
+    MioReasoningPanel.render(bundle.mio_reasoning, offline || accessDenied);
     const alerts = bundle.evidence?.recent_alerts;
     const measured = [status,count,path.status,cpu];
     values.forEach((el,i) => el.textContent = measured[i] ?? missing);

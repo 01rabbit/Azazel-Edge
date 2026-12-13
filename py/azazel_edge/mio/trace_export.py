@@ -215,7 +215,7 @@ def valid_trace_selector(kind: str, value: str) -> bool:
         return False
 
 
-def _open_readonly(path: str) -> tuple[int | None, str]:
+def _open_readonly(path: str, max_file_bytes: int = MAX_FILE_BYTES) -> tuple[int | None, str]:
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_CLOEXEC", 0)
     try:
         fd = os.open(path, flags)
@@ -231,13 +231,13 @@ def _open_readonly(path: str) -> tuple[int | None, str]:
     if not stat.S_ISREG(st.st_mode):
         os.close(fd)
         return None, "refused:not_regular"
-    if st.st_size > MAX_FILE_BYTES:
+    if st.st_size > max_file_bytes:
         os.close(fd)
         return None, "refused:too_large"
     return fd, "read"
 
 
-def export_incident(path: str, *, trace_id: str, max_files: int = 4, cycle_id: str | None = None, limit: int = 256) -> dict[str, Any]:
+def export_incident(path: str, *, trace_id: str, max_files: int = 4, cycle_id: str | None = None, limit: int = 256, max_file_bytes: int | None = None) -> dict[str, Any]:
     """Records of ``trace_id`` (optionally one ``cycle_id``), oldest first.
 
     At most ``limit`` records are returned (the newest ones); ``omitted``
@@ -251,6 +251,10 @@ def export_incident(path: str, *, trace_id: str, max_files: int = 4, cycle_id: s
         raise ValueError("invalid_max_files")
     if type(limit) is not int or not 1 <= limit <= MAX_LIMIT:
         raise ValueError("invalid_limit")
+    if max_file_bytes is None:
+        max_file_bytes = MAX_FILE_BYTES
+    if type(max_file_bytes) is not int or not 1 <= max_file_bytes <= MAX_FILE_BYTES:
+        raise ValueError("invalid_file_budget")
     names = [f"{path}.{i}" for i in range(max_files - 1, 0, -1)] + [path]
     parent_link = has_symlink_parent(path)
     kept: deque[dict[str, Any]] = deque(maxlen=limit)
@@ -258,11 +262,11 @@ def export_incident(path: str, *, trace_id: str, max_files: int = 4, cycle_id: s
     skipped = {"malformed": 0, "oversize": 0, "invalid": 0}
     files = []
     for name in names:
-        fd, state = (None, "refused:symlink_parent") if parent_link else _open_readonly(name)
+        fd, state = (None, "refused:symlink_parent") if parent_link else _open_readonly(name, max_file_bytes)
         files.append({"name": os.path.basename(name), "state": state})
         if fd is None:
             continue
-        budget = MAX_FILE_BYTES
+        budget = max_file_bytes
         with os.fdopen(fd, "rb") as fh:
             while budget > 0:
                 line = fh.readline(MAX_RECORD_BYTES + 2)

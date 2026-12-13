@@ -7,6 +7,7 @@
 <meta name="color-scheme" content="dark">
 <title>Azazel-Edge · SENTINEL</title>
 <link rel="icon" type="image/png" href="/static/edge-field-logo.png">
+<script src="/static/mio_reasoning.js" defer></script>
 <link rel="stylesheet" href="/static/dominion.css">
 <script src="/static/dominion.js" defer></script>
 </head>
@@ -154,7 +155,7 @@ SOFTWARE.
       <h2>{{ field_labels['field.loop'] }}</h2><div id="chain" class="aw-row"></div>
     </section>
     {% for key in ['soc','noc','loop','sustainment','recovery','mio'] %}
-    <section role="tabpanel" id="panel-{{ key }}" aria-labelledby="tab-{{ key }}" hidden><article class="card"><dl class="kv"></dl></article></section>
+    <section role="tabpanel" id="panel-{{ key }}" aria-labelledby="tab-{{ key }}" hidden><article class="card"><dl class="kv"></dl></article>{% if key == 'mio' %}<article class="card" id="mioReasoning"></article>{% endif %}</section>
     {% endfor %}
     <section id="analyst" class="card" hidden><h3>{{ field_labels['field.details'] }}</h3><dl class="kv"></dl></section>
   </main>

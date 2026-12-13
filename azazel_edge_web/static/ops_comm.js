@@ -197,7 +197,7 @@ function renderAiPanels(data) {
     const surfaceMessages = data.surface_messages && typeof data.surface_messages === 'object' ? data.surface_messages : {};
     const opsSurface = surfaceMessages['ops-comm'] || data.surface_message || '';
     if (opsSurface) {
-        setText('aiResult', opsSurface);
+        setText('aiResult', [opsSurface, data.operator_reasoning_summary].filter(Boolean).join('\n'));
     } else {
         setText('aiResult', `M.I.O.: ${data.answer || '-'}${data.runbook_id ? ` [runbook=${data.runbook_id}]` : ''}`);
     }

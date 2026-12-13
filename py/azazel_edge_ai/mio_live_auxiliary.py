@@ -555,6 +555,7 @@ class LiveMioAuxiliary:
                                 },
                                 "knowledge": {"status": knowledge_status, "refs": []},
                                 "advisory": assistance,
+                                "frame_evidence_refs": list(payload['evidence_refs']),
                                 "edge_event": dict(event.get("_edge_event") or {}),
                                 "source_context": dict(event.get("_source_context") or {}),
                                 "handoff_binding": {
