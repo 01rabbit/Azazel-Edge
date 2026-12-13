@@ -26,7 +26,9 @@ async function run(lang) {
     panel.render(view,false);
     assert.equal(requests,0);
     assert.ok(host.textContent.includes('test condition'));
-    assert.ok(host.textContent.includes('timeout'));
+    assert.ok(host.textContent.includes(lang==='ja'?'タイムアウト':'Timeout'));
+    panel.render({...view,knowledge_status:'unavailable'},false);
+    assert.ok(host.textContent.includes(lang==='ja'?'取得不能':'Unavailable'));
     assert.equal(host.querySelectorAll('img').length,0);
     assert.ok(host.querySelector('summary').textContent.includes('<img'));
     const pending = host.querySelector('button').onclick();
