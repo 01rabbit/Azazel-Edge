@@ -157,3 +157,13 @@ def test_real_fast_producer_preserves_issued_evidence_for_sentinel():
     assert view['status'] == 'deterministic_only'
     assert 'suricata_sid:42' in view['evidence_refs']
     assert view['edge_trace_id'] == 'edge-1'
+
+
+def test_panel_authority_and_expiry_in_both_languages():
+    from pathlib import Path
+    import shutil
+    import subprocess
+    node = shutil.which('node')
+    if node is None:
+        pytest.skip('Node unavailable')
+    subprocess.run([node, str(Path(__file__).with_name('sentinel_mio_reasoning.test.js'))], check=True)
