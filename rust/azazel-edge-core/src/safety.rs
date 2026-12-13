@@ -457,6 +457,61 @@ impl DecoyEvidenceOwner {
     }
 }
 
+/// The environment variable choosing how the decoy's reachability is
+/// established before a redirect: `probe` (the default) or `evidence`.
+pub const DECOY_REACHABILITY_ENV: &str = "AZAZEL_DECOY_REACHABILITY";
+
+/// How Edge establishes that the decoy answers before it redirects.
+///
+/// `Probe` connects to the decoy port on the ingress interface's address.
+/// A deployment whose firewall drops every contact with the decoy that did
+/// not arrive through the redirect (DNAT) refuses that probe by design; it
+/// selects `Evidence`, and the separation evidence's ingress path check
+/// (this boot's, fresh, the same interface and port, `reachable`, all
+/// already required by `check_decoy_evidence`) is taken as the proof.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DecoyReachability {
+    Probe,
+    Evidence,
+    /// Configured but not a known value: every redirect is refused
+    /// (`decoy_reachability_mode_invalid`).
+    Invalid(&'static str),
+}
+
+impl DecoyReachability {
+    /// Read once, at start. Unset is `Probe`; anything but the two known
+    /// words fails closed.
+    pub fn resolve(raw: Option<&str>) -> Self {
+        let Some(raw) = raw else {
+            return DecoyReachability::Probe;
+        };
+        match raw.trim() {
+            "probe" => DecoyReachability::Probe,
+            "evidence" => DecoyReachability::Evidence,
+            "" => DecoyReachability::Invalid("empty"),
+            _ => DecoyReachability::Invalid("unknown_value"),
+        }
+    }
+
+    /// For the startup safety line.
+    pub fn status(&self) -> String {
+        match self {
+            DecoyReachability::Probe => "probe".to_string(),
+            DecoyReachability::Evidence => "evidence".to_string(),
+            DecoyReachability::Invalid(why) => format!("invalid:{why}:redirect_refused"),
+        }
+    }
+
+    /// Run after `check_decoy_evidence` has passed.
+    pub fn check(&self, iface: &str, port: u16) -> Result<(), String> {
+        match self {
+            DecoyReachability::Probe => decoy_reachable(iface, port),
+            DecoyReachability::Evidence => Ok(()),
+            DecoyReachability::Invalid(_) => Err("decoy_reachability_mode_invalid".to_string()),
+        }
+    }
+}
+
 /// The leading fields of `struct passwd`, the same on Linux and the BSDs.
 #[repr(C)]
 struct PasswdPrefix {
@@ -914,6 +969,21 @@ mod tests {
         assert_eq!(DecoyEvidenceOwner::Unset.status(), "root_or_core_user");
         assert_eq!(DecoyEvidenceOwner::Uid(1234).status(), "uid:1234");
         assert_eq!(DecoyEvidenceOwner::Unresolved("unknown_account").status(), "unresolved:unknown_account:redirect_refused");
+    }
+
+    #[test]
+    fn the_decoy_reachability_mode_defaults_to_the_probe_and_fails_closed_on_an_unknown_value() {
+        assert_eq!(DecoyReachability::resolve(None), DecoyReachability::Probe);
+        assert_eq!(DecoyReachability::resolve(Some("probe")), DecoyReachability::Probe);
+        assert_eq!(DecoyReachability::resolve(Some(" evidence ")), DecoyReachability::Evidence);
+        assert_eq!(DecoyReachability::resolve(Some("")), DecoyReachability::Invalid("empty"));
+        assert_eq!(DecoyReachability::resolve(Some("Evidence")), DecoyReachability::Invalid("unknown_value"));
+        assert_eq!(DecoyReachability::resolve(Some("off")), DecoyReachability::Invalid("unknown_value"));
+        assert_eq!(DecoyReachability::Probe.status(), "probe");
+        assert_eq!(DecoyReachability::Evidence.status(), "evidence");
+        assert_eq!(DecoyReachability::Invalid("unknown_value").status(), "invalid:unknown_value:redirect_refused");
+        assert_eq!(DecoyReachability::Evidence.check("az-no-such-if0", 1), Ok(()));
+        assert_eq!(DecoyReachability::Invalid("empty").check("lo", 1), Err("decoy_reachability_mode_invalid".to_string()));
     }
 
     #[test]
