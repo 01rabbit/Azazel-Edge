@@ -4915,7 +4915,9 @@ def index():
 @app.route("/dominion")
 @app.route("/sentinel")
 def sentinel_dashboard():
-    return render_template("dominion.html")
+    lang = "ja" if _request_lang() == "ja" else "en"
+    labels = {key: value for key, value in i18n_ui_catalog(lang).items() if key.startswith("field.")}
+    return render_template("dominion.html", field_lang=lang, field_labels=labels)
 
 
 @app.route("/booth-focus")

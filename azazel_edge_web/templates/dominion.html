@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ja" class="mode-day">
+<html lang="{{ field_lang }}" class="mode-day">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -11,6 +11,7 @@
 <script src="/static/dominion.js" defer></script>
 </head>
 <body data-poll-ms="{{ ui_poll_ms }}">
+<script type="application/json" id="field-labels">{{ field_labels|tojson }}</script>
 <!-- icons:begin -->
 <!-- Icons: Lucide 1.89.0 (lucide-static), a subset; see third_party/lucide.
 ISC License
@@ -101,25 +102,25 @@ SOFTWARE.
     </div>
   </div>
 
-  <nav id="tabs" class="tabs" role="tablist" aria-label="画面" aria-orientation="vertical">
+  <nav id="tabs" class="tabs" role="tablist" aria-label="{{ field_labels['field.screens'] }}" aria-orientation="vertical">
     <button type="button" role="tab" id="tab-integrated" aria-controls="panel-integrated" aria-selected="true">
-      <svg class="ic" aria-hidden="true" focusable="false"><use href="#i-layout-dashboard"/></svg><span class="tab-label"><span class="tab-ja">ダッシュボード</span></span></button>
+      <svg class="ic" aria-hidden="true" focusable="false"><use href="#i-layout-dashboard"/></svg><span class="tab-label"><span class="tab-ja">{{ field_labels['field.dashboard'] }}</span></span></button>
     <button type="button" role="tab" id="tab-soc" aria-controls="panel-soc" aria-selected="false" tabindex="-1">
-      <svg class="ic" aria-hidden="true" focusable="false"><use href="#i-shield"/></svg><span class="tab-label"><span class="tab-ja">SOC セキュリティ</span></span></button>
+      <svg class="ic" aria-hidden="true" focusable="false"><use href="#i-shield"/></svg><span class="tab-label"><span class="tab-ja">{{ field_labels['field.soc'] }}</span></span></button>
     <button type="button" role="tab" id="tab-noc" aria-controls="panel-noc" aria-selected="false" tabindex="-1">
-      <svg class="ic" aria-hidden="true" focusable="false"><use href="#i-network"/></svg><span class="tab-label"><span class="tab-ja">NOC ネットワーク</span></span></button>
+      <svg class="ic" aria-hidden="true" focusable="false"><use href="#i-network"/></svg><span class="tab-label"><span class="tab-ja">{{ field_labels['field.noc'] }}</span></span></button>
     <button type="button" role="tab" id="tab-loop" aria-controls="panel-loop" aria-selected="false" tabindex="-1">
-      <svg class="ic" aria-hidden="true" focusable="false"><use href="#i-activity"/></svg><span class="tab-label"><span class="tab-ja">連携ループ</span></span></button>
+      <svg class="ic" aria-hidden="true" focusable="false"><use href="#i-activity"/></svg><span class="tab-label"><span class="tab-ja">{{ field_labels['field.loop'] }}</span></span></button>
     <button type="button" role="tab" id="tab-sustainment" aria-controls="panel-sustainment" aria-selected="false" tabindex="-1">
-      <svg class="ic" aria-hidden="true" focusable="false"><use href="#i-battery-medium"/></svg><span class="tab-label"><span class="tab-ja">持続</span></span></button>
+      <svg class="ic" aria-hidden="true" focusable="false"><use href="#i-battery-medium"/></svg><span class="tab-label"><span class="tab-ja">{{ field_labels['field.sustainment'] }}</span></span></button>
     <button type="button" role="tab" id="tab-recovery" aria-controls="panel-recovery" aria-selected="false" tabindex="-1">
-      <svg class="ic" aria-hidden="true" focusable="false"><use href="#i-life-buoy"/></svg><span class="tab-label"><span class="tab-ja">復旧</span></span></button>
+      <svg class="ic" aria-hidden="true" focusable="false"><use href="#i-life-buoy"/></svg><span class="tab-label"><span class="tab-ja">{{ field_labels['field.recovery'] }}</span></span></button>
     <button type="button" role="tab" id="tab-mio" aria-controls="panel-mio" aria-selected="false" tabindex="-1">
-      <svg class="ic" aria-hidden="true" focusable="false"><use href="#i-settings"/></svg><span class="tab-label"><span class="tab-ja">M.I.O. 助言</span></span></button>
+      <svg class="ic" aria-hidden="true" focusable="false"><use href="#i-settings"/></svg><span class="tab-label"><span class="tab-ja">{{ field_labels['field.mio'] }}</span></span></button>
   </nav>
 
   <div class="sidebar-foot">
-    <p class="authority">判断と制御は Edge が担当します。M.I.O. は助言を担当します。</p>
+    <p class="authority">{{ field_labels['field.authority_note'] }}</p>
   </div>
 </aside>
 
@@ -129,12 +130,12 @@ SOFTWARE.
       <div id="origin" class="origin">Azazel-Edge</div>
     </div>
     <div id="viewbar" class="viewbar">
-      <div class="segctl" role="group" aria-label="情報の詳細度">
-        <button type="button" id="view-field" aria-pressed="true"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-user"/></svg><span>現場</span></button>
-        <button type="button" id="view-analyst" aria-pressed="false"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-list-checks"/></svg><span>詳細</span></button>
+      <div class="segctl" role="group" aria-label="{{ field_labels['field.detail_level'] }}">
+        <button type="button" id="view-field" aria-pressed="true"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-user"/></svg><span>{{ field_labels['field.field'] }}</span></button>
+        <button type="button" id="view-analyst" aria-pressed="false"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-list-checks"/></svg><span>{{ field_labels['field.detail'] }}</span></button>
       </div>
-      <div class="segctl" role="group" aria-label="表示モード">
-        <button type="button" id="mode-standard" aria-pressed="false"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-monitor"/></svg><span>標準</span></button>
+      <div class="segctl" role="group" aria-label="{{ field_labels['field.mode'] }}">
+        <button type="button" id="mode-standard" aria-pressed="false"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-monitor"/></svg><span>{{ field_labels['field.standard'] }}</span></button>
         <button type="button" id="mode-day" aria-pressed="true"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-sun"/></svg><span>DAY</span></button>
         <button type="button" id="mode-night" aria-pressed="false"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-moon"/></svg><span>NIGHT</span></button>
         <button type="button" id="mode-focus" aria-pressed="false"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-crosshair"/></svg><span>FOCUS</span></button>
@@ -145,21 +146,21 @@ SOFTWARE.
   </header>
 
   <main id="panels">
-    <h1 id="screenName">ダッシュボード</h1>
+    <h1 id="screenName">{{ field_labels['field.dashboard'] }}</h1>
     <section role="tabpanel" id="panel-integrated" aria-labelledby="tab-integrated">
-      <div id="assessment" class="headline tone-unknown"><span id="symbol" class="headline-mark">？</span><div class="headline-body"><p id="verdict" class="headline-text">観測情報を確認しています</p><p id="stamp" class="headline-where"></p></div></div>
-      <article class="field-next card"><div><h3>次の手順</h3><p id="nextHint"></p></div><button id="next" class="primary" type="button">確認する</button></article>
-      <h2>領域別の状況</h2><div id="domains" class="aw-row"></div>
-      <h2>連携ループ</h2><div id="chain" class="aw-row"></div>
+      <div id="assessment" class="headline tone-unknown"><span id="symbol" class="headline-mark">？</span><div class="headline-body"><p id="verdict" class="headline-text">{{ field_labels['field.pending'] }}</p><p id="stamp" class="headline-where"></p></div></div>
+      <article class="field-next card"><div><h3>{{ field_labels['field.next_step'] }}</h3><p id="nextHint"></p></div><button id="next" class="primary" type="button">{{ field_labels['field.inspect'] }}</button></article>
+      <h2>{{ field_labels['field.areas'] }}</h2><div id="domains" class="aw-row"></div>
+      <h2>{{ field_labels['field.loop'] }}</h2><div id="chain" class="aw-row"></div>
     </section>
     {% for key in ['soc','noc','loop','sustainment','recovery','mio'] %}
     <section role="tabpanel" id="panel-{{ key }}" aria-labelledby="tab-{{ key }}" hidden><article class="card"><dl class="kv"></dl></article></section>
     {% endfor %}
-    <section id="analyst" class="card" hidden><h3>観測の詳細</h3><dl class="kv"></dl></section>
+    <section id="analyst" class="card" hidden><h3>{{ field_labels['field.details'] }}</h3><dl class="kv"></dl></section>
   </main>
 
   <footer class="foot">
-    <p class="small">未知・未測定・古い情報は「正常」として表示しません。色に加えて語と記号（● 正常 ▲ 注意 ■ 異常 ？ 不明 ◆ 情報）で示します。</p>
+    <p class="small">{{ field_labels['field.legend'] }}</p>
   </footer>
 </div>
 
