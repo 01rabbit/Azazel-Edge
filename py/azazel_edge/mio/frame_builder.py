@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from collections import Counter
+from functools import lru_cache
+from heapq import nsmallest
 from datetime import datetime, timedelta, timezone
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
@@ -89,7 +91,7 @@ def _best_unique(candidates: list[tuple[int, float, str]], keep: int) -> list[tu
     return out
 
 
-def _actor_source(subject: Any) -> str:
+def _actor_source(subject: Any, previous: str = '') -> str:
     """Source endpoint of a ``<src>-><dst>...`` subject (Suricata EVE and flow
     adapters). Other subjects (syslog host:tag, NOC probes, inventory) do not
     name an actor and yield ''. The value only groups events inside one build;
@@ -104,6 +106,8 @@ def _actor_source(subject: Any) -> str:
     if end < 0:
         return ''
     if end > 256 and not text[0].isspace() and not text[255].isspace():
+        if len(previous) == 256 and text.startswith(previous):
+            return previous
         return text[:256]
     src = text[:end].strip()
     return '' if not src or src == '-' else src[:256]
@@ -113,8 +117,8 @@ def _iso(ts: datetime | None) -> str:
     return '' if ts is None else ts.strftime('%Y-%m-%dT%H:%M:%SZ')
 
 
-def _top(counter: Counter, keep: int) -> list[Any]:
-    return [value for value, _n in sorted(counter.items(), key=lambda kv: (-kv[1], kv[0]))[:keep]]
+def _top(counter: Mapping, keep: int) -> list[Any]:
+    return nsmallest(keep, counter, key=lambda value: (-counter[value], value))
 
 
 class _ActorAccumulator:
@@ -125,14 +129,14 @@ class _ActorAccumulator:
         self.severity = 0
         self.first: datetime | None = None
         self.last: datetime | None = None
-        self.ports: Counter = Counter()
+        self.ports: dict[int, int] = {}
         self.protocols: Counter = Counter()
         self.kinds: Counter = Counter()
         self.refs: list[tuple[int, float, str]] = []
         self.ref_cutoff: tuple[int, float, str] | None = None
         self.min_event_id: str | None = None
 
-    def add(self, payload: Mapping[str, Any], *, ts: datetime | None, severity: int, event_id: str, rank: tuple[int, float, str]) -> None:
+    def add(self, protocol_of, kind_of, payload: Mapping[str, Any], *, ts: datetime | None, severity: int, event_id: str, rank: tuple[int, float, str]) -> None:
         self.count += 1
         if severity > self.severity:
             self.severity = severity
@@ -142,11 +146,13 @@ class _ActorAccumulator:
         attrs = _as_mapping(payload.get('attrs'))
         port = attrs.get('target_port', attrs.get('dst_port'))
         if type(port) is int and 0 < port <= 65535:
-            self.ports[port] += 1
-        proto = normalize_protocol(attrs.get('protocol') or attrs.get('proto'))
+            self.ports[port] = self.ports.get(port, 0) + 1
+        raw_proto = attrs.get('protocol') or attrs.get('proto')
+        proto = protocol_of(raw_proto) if type(raw_proto) is str else normalize_protocol(raw_proto)
         if proto:
             self.protocols[proto] += 1
-        kind = normalize_event_kind(payload.get('kind'))
+        raw_kind = payload.get('kind')
+        kind = kind_of(raw_kind) if type(raw_kind) is str else normalize_event_kind(raw_kind)
         if kind:
             self.kinds[kind] += 1
         if event_id and (self.min_event_id is None or event_id < self.min_event_id):
@@ -296,6 +302,10 @@ class MioSituationFrameBuilder:
         timestamp_rank = float('inf')
         candidate_cutoff = None
         actor_ts = None
+        protocol_of = lru_cache(64)(normalize_protocol)
+        kind_of = lru_cache(64)(normalize_event_kind)
+        previous_source = ''
+        previous_actor = None
         for event in events:
             payload = event if type(event) is dict else _event_payload(event)
             stamp = payload.get('ts')
@@ -311,13 +321,14 @@ class MioSituationFrameBuilder:
             if type(severity) is not int or not 0 <= severity <= 100:
                 severity = max(0, min(_safe_int(severity), 100))
             rank = (-severity, timestamp_rank, event_id)
-            source = _actor_source(payload.get('subject'))
+            source = _actor_source(payload.get('subject'), previous_source)
             if source:
-                acc = actor_acc.get(source)
+                acc = previous_actor if source is previous_source else actor_acc.get(source)
                 if acc is None:
                     acc = actor_acc[source] = _ActorAccumulator()
+                previous_source, previous_actor = source, acc
                 actor_rank = rank if actor_ts is ts else (-severity, float('inf'), event_id)
-                acc.add(payload, ts=actor_ts, severity=severity, event_id=event_id, rank=actor_rank)
+                acc.add(protocol_of, kind_of, payload, ts=actor_ts, severity=severity, event_id=event_id, rank=actor_rank)
             if not event_id or (candidate_cutoff is not None and rank >= candidate_cutoff):
                 continue
             candidates.append(rank)
@@ -345,16 +356,18 @@ class MioSituationFrameBuilder:
         # ID (order-free and independent of the source value). Keys are the
         # resulting frame-local positions (actor:0001, ...). One more than the
         # cap is passed so the frame marks the overflow as truncated.
-        ranked = sorted(actor_acc.values(), key=lambda acc: (
-            -acc.severity,
-            -acc.count,
-            -(acc.last.timestamp() if acc.last else float('-inf')),
-            acc.first.timestamp() if acc.first else float('inf'),
-            acc.min_event_id is None,
-            acc.min_event_id or '',
-            # Fully content-based last resort: equal keys mean equal summaries.
-            sorted(acc.ports.items()), sorted(acc.protocols.items()), sorted(acc.kinds.items()),
-        ))
+        ranked = list(actor_acc.values())
+        if len(ranked) > 1:
+            ranked.sort(key=lambda acc: (
+                -acc.severity,
+                -acc.count,
+                -(acc.last.timestamp() if acc.last else float('-inf')),
+                acc.first.timestamp() if acc.first else float('inf'),
+                acc.min_event_id is None,
+                acc.min_event_id or '',
+                # Fully content-based last resort: equal keys mean equal summaries.
+                sorted(acc.ports.items()), sorted(acc.protocols.items()), sorted(acc.kinds.items()),
+            ))
         actors = [acc.summary(actor_key_at(i)) for i, acc in enumerate(ranked[: SITUATION_FRAME_CAPS['actors'] + 1])]
 
         unknowns.extend(str(x) for x in explicit_unknowns)
