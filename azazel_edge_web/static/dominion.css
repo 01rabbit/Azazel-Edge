@@ -1,0 +1,75 @@
+/* DOMINION Field COP tokens directly ported from Azazel-Nexus b992cb401f33daa73736c3d949bc0e1b9d578861, runtime/src/azazel_nexus_runtime/ui_static/app.css (MIT). Scoped to Edge dashboard. */
+body[data-page="dashboard"] {
+  color-scheme: dark;
+  /* Brand palette (owner, 2026-12-12): Indigo Navy #182E4C, Titanium #C4C9CF, Carbon #101820,
+     Cyan #13C8E5, Amethyst #7938D9, Hazard #E9AF19. Healthy, critical and unknown keep the
+     Field COP state colours (the brand palette has no green or red). */
+  --indigo-navy: #182E4C; --titanium: #C4C9CF; --carbon: #101820; --cyan: #13C8E5; --amethyst: #7938D9; --hazard: #E9AF19;
+  --crimson: #D74949;
+  --fc-bg: var(--carbon); --fc-panel: #18263A; --fc-border: #2A3B55; --fc-text: var(--titanium);
+  --fc-interactive: var(--cyan); --fc-healthy: #5BA99A; --fc-warning: var(--hazard); --fc-critical: #F87171;
+  --fc-unknown: #8290A0; --fc-joint: #A57BEB; /* Amethyst lightened to 4.8:1 on a panel: it marks joint work with text */
+  /* surfaces */
+  --bg: var(--fc-bg); --rail: var(--indigo-navy); --card: var(--fc-panel); --card-2: #1F3049; --line: var(--fc-border); --line-strong: #3A5072;
+  --control: #6A7FA0; /* control edges: 3.74:1 on the panel, 4.39:1 on the background */
+  --on-accent: var(--fc-bg);
+  /* text */
+  --fg: var(--fc-text); --muted: #A7B4C4; --faint: #A7B4C4; --silver: #E5E7EB; --slate: #A7B4C4;
+  /* interaction (focus, selection, what can be pressed) and brand (identity and joint SOC/NOC work only) */
+  --accent: var(--fc-interactive); --accent-bg: #10324A; --focus: #7FE3F2;
+  --wisteria: var(--fc-joint); --brand: var(--fc-joint);
+  --brand-rule: linear-gradient(90deg, var(--cyan), var(--amethyst)); /* beside the mark only */
+  /* state */
+  --ok: var(--fc-healthy); --ok-bg: #11241F; --warn: var(--fc-warning); --warn-bg: #2A2216;
+  --bad: var(--fc-critical); --bad-ink: var(--fc-critical); --bad-bg: #2C1519;
+  --unknown: var(--fc-unknown); --unknown-bg: #19212D;
+  --info: #9DB4CC; --info-bg: #15202D; /* neutral steel: information is neither brand nor state */
+  /* data marks (measured quantities): neutral, never a state colour */
+  --data: #9DB4CC; --data-2: #6F86A0; --grid: rgba(157, 180, 204, .06);
+  --rail-w: 16rem;
+  --radius: 6px;
+  --target: 48px; /* the smallest control; 56px under a coarse pointer */
+  --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "DejaVu Sans Mono", monospace;
+  font-family: "Noto Sans JP", "Noto Sans CJK JP", "Hiragino Sans", "Hiragino Kaku Gothic ProN", Meiryo,
+    "Yu Gothic UI", system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-size: 100%; line-height: 1.6;
+  font-variant-numeric: tabular-nums;
+  -webkit-text-size-adjust: 100%;
+}
+
+body[data-page="dashboard"] {
+  --bg-0: var(--carbon); --bg-1: var(--rail); --bg-2: var(--card-2);
+  --bg-panel: var(--card); --bg-panel-strong: var(--card-2); --bg-inset: var(--carbon);
+  --line-soft: var(--fc-border); --text-main: var(--titanium); --text-dim: var(--silver); --text-soft: var(--muted);
+  --accent-cyan: var(--cyan); --accent-green: var(--fc-healthy); --accent-amber: var(--hazard); --accent-red: var(--fc-critical); --accent-steel: var(--fc-unknown);
+  --radius-lg: var(--radius); --radius-md: var(--radius); --radius-sm: 4px;
+  --shadow-lg: none; --shadow-sm: none; --sentinel-rail: var(--cyan);
+  color: var(--fg); background: var(--carbon) !important;
+}
+body[data-page="dashboard"]::before { display: none !important; }
+body[data-page="dashboard"] .topbar { background: var(--carbon) !important; }
+body[data-page="dashboard"] .sentinel-tier-nav { background: var(--rail); border-radius: 0; }
+body[data-page="dashboard"] .sentinel-tier-btn, body[data-page="dashboard"] .sentinel-nav-link {
+  min-height: var(--target); border: 0; border-left: 2px solid transparent;
+  border-radius: 0 var(--radius) var(--radius) 0; color: var(--muted);
+  font: inherit; font-size: .9rem; text-align: left; letter-spacing: .04em;
+}
+body[data-page="dashboard"] .sentinel-tier-btn[aria-current="page"],
+body[data-page="dashboard"] .sentinel-tier-btn.is-active,
+body[data-page="dashboard"] .sentinel-tier-btn[data-direct-op].dominion-selected {
+  background: var(--accent-bg); color: var(--silver); border-left-color: var(--accent); font-weight: 700;
+}
+body[data-page="dashboard"] .sentinel-tier-btn:focus-visible,
+body[data-page="dashboard"] .sentinel-nav-link:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+body[data-page="dashboard"] .dominion-brand { text-align: center; padding: .75rem .5rem 1rem; border-bottom: 2px solid transparent; border-image: var(--brand-rule) 1; font-family: var(--mono); color: var(--titanium); font-weight: 700; }
+body[data-page="dashboard"] .dominion-brand small { display: block; color: var(--muted); font-size: .74rem; }
+body[data-page="dashboard"] .sentinel-ops-tabs { display: none !important; }
+body[data-page="dashboard"] .dominion-rail-ops { display: flex; flex-direction: column; gap: 2px; }
+@media (min-width: 901px) {
+ body[data-page="dashboard"] .dashboard-shell { grid-template-columns: var(--rail-w) minmax(0, 1fr); gap: 1rem; }
+ body[data-page="dashboard"] .sentinel-tier-nav { min-height: min(32rem, calc(100vh - var(--sentinel-topbar-h, 84px) - 24px)); max-height: calc(100vh - var(--sentinel-topbar-h, 84px) - 24px); overflow-y: auto; }
+ body[data-page="dashboard"] .sentinel-tier-nav__group { width: 100%; }
+ body[data-page="dashboard"] .sentinel-tier-btn { width: 100%; }
+}
+@media (max-width: 900px) { body[data-page="dashboard"] .dominion-rail-ops { flex-direction: row; flex-wrap: wrap; } }
+@media (pointer: coarse) { body[data-page="dashboard"] { --target: 56px; } }
