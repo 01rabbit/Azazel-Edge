@@ -253,7 +253,10 @@ The server resolves the M.I.O. trace/frame pair from the current envelope. It
 provides an optional `mio_history` with retained cycle revisions, capability
 requests/results, advisory references, validation errors and the independently
 supplied Edge decision reference. Cycles are historical even when the frame
-matches. The optional archive reader uses the default audit path and reads the
+matches. The installed reader projects a closed subset of v1/v2 audit fields.
+Unknown codes and unsupported identifiers appear as redacted. Digest-only
+identities cannot be joined to a live trace or frame. The reader uses the
+default audit path and reads the
 current segment and one rotation, at most 1 MiB each, on demand. Unavailable
 archives, unreadable records and omitted data are explicit; the web service
 does not start a recorder or retain new traces. Omit `include_mio` for the

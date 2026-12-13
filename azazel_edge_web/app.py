@@ -5035,9 +5035,9 @@ def api_decision_trace():
         history = {"status": "unbound", "cycles": []}
         if len(selected) == 1 and selected[0] == view.get("edge_trace_id"):
             try:
-                from azazel_edge.mio.operator_history import read_history
+                from azazel_edge.explanations.operator_history import read_history
                 history = read_history(view.get("mio_trace_id"), view.get("frame_id"))
-            except (ImportError, OSError):
+            except OSError:
                 history = {"status": "unavailable", "cycles": []}
         report["mio_history"] = history
     response = jsonify(report)

@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 import pytest
 
 from azazel_edge.explanations.mio_operator import message_summary, reasoning_view
-from azazel_edge.mio.operator_history import read_history
+from azazel_edge.explanations.operator_history import read_history
 from azazel_edge_web.knowledge_receipt import operator_mio_payload
 
 from test_knowledge_receipt_operator import current
@@ -116,7 +116,7 @@ def test_archive_is_read_only_bounded_and_scoped_to_supplied_pair(tmp_path):
 
 def test_trace_option_requires_viewer_and_resolves_the_pair_from_the_current_envelope(monkeypatch, tmp_path):
     import azazel_edge_web.app as web
-    from azazel_edge.mio import operator_history
+    from azazel_edge.explanations import operator_history
     token_file = tmp_path / 'token'
     token_file.write_text('test-viewer')
     monkeypatch.setattr(web, 'TOKEN_FILE', token_file)
@@ -175,3 +175,63 @@ def test_two_missing_ids_cannot_bind_hypotheses():
     del raw['handoff_binding']['frame_id']
     view = project(raw)
     assert view['status'] == 'unavailable' and 'hypotheses' not in view
+
+
+@pytest.mark.parametrize('schema', ('mio.trace_audit.v1', 'mio.trace_audit.v2'))
+def test_operator_archive_projects_closed_values_and_cycle_owned_links(tmp_path, schema):
+    path = _write_records(tmp_path, ('trace-1',))
+    row = json.loads(path.read_text())
+    row['schema'] = schema
+    if schema.endswith('.v1'):
+        row.pop('digest_key')
+    unsafe = 'operator-private-text'
+    row['broker'][0].update(capability=unsafe, request_id='trace-2:e0:c1:req:1', evidence_refs=[unsafe])
+    row['recommendation']['summary'] = unsafe
+    row['errors'] = [unsafe]
+    row['unreviewed'] = unsafe
+    path.write_text(json.dumps(row) + '\n')
+    report = read_history('trace-1', 'frame-1', path=path)
+    assert report['status'] == 'retained'
+    assert unsafe not in json.dumps(report)
+    cycle, = report['cycles']
+    assert cycle['broker'][0]['request_id'] == cycle['broker'][0]['capability'] == 'redacted'
+    row['cycle_id'] = 'trace-2:e0:c1'
+    path.write_text(json.dumps(row) + '\n')
+    assert read_history('trace-1', 'frame-1', path=path)['status'] == 'unavailable'
+
+
+def test_operator_archive_refuses_symlinks_and_limits_retained_matches(tmp_path):
+    path = _write_records(tmp_path, ('trace-1',))
+    link = tmp_path / 'archive-link'
+    link.symlink_to(path.parent, target_is_directory=True)
+    assert read_history('trace-1', 'frame-1', path=link / path.name)['status'] == 'unavailable'
+    line = path.read_bytes()
+    path.write_bytes(line * 9)
+    report = read_history('trace-1', 'frame-1', path=path)
+    assert report['status'] == 'partial' and len(report['cycles']) == 8
+
+
+def test_installed_operator_history_reads_real_archive_without_optional_mio_package(tmp_path):
+    import shutil
+    import subprocess
+    import sys
+    from pathlib import Path
+    from test_installer_module_coverage_477_v1 import _installer_sources
+    root = Path(__file__).resolve().parents[1]
+    install_root = tmp_path / 'installed'
+    for relative in _installer_sources():
+        if relative.startswith('py/') and relative.endswith('.py'):
+            target = install_root / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(root / relative, target)
+    assert not (install_root / 'py/azazel_edge/mio').exists()
+    archive = _write_records(tmp_path, ('trace-1',))
+    script = """
+import sys
+sys.path.insert(0, sys.argv[1])
+from azazel_edge.explanations.operator_history import read_history
+report = read_history('trace-1', 'frame-1', path=sys.argv[2])
+assert report['status'] == 'retained' and report['cycles'][0]['edge_decision_ref'] == 'edge-dec:42'
+assert not any(name.startswith('azazel_edge.mio') for name in sys.modules)
+"""
+    subprocess.run([sys.executable, '-IS', '-c', script, str(install_root / 'py'), str(archive)], check=True)
