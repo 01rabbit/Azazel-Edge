@@ -473,7 +473,11 @@ def test_frame_modules_read_no_environment_and_import_no_authority():
             if isinstance(node, ast.Import):
                 assert {a.name.split(".")[0] for a in node.names} <= allowed, (name, ast.dump(node))
             elif isinstance(node, ast.ImportFrom):
-                assert (node.module or "").split(".")[0] in allowed, (name, node.module)
+                if name == "frame_builder.py" and node.module in {"functools", "heapq"}:
+                    symbol = {"functools": "lru_cache", "heapq": "nsmallest"}[node.module]
+                    assert [alias.name for alias in node.names] == [symbol]
+                else:
+                    assert (node.module or "").split(".")[0] in allowed, (name, node.module)
         for forbidden in ("os.environ", "getenv", "subprocess", "socket."):
             assert forbidden not in source, (name, forbidden)
 
@@ -553,3 +557,11 @@ def test_tied_actors_are_ordered_by_smallest_event_id_regardless_of_input_order(
     assert [a.evidence_refs for a in expected.actors] == [("ev:a",), ("ev:b",), ("ev:c",)]
     for perm in ([2, 1, 0], [1, 0, 2], [0, 2, 1]):
         assert _build(events=[events[i] for i in perm]).to_canonical_json() == expected.to_canonical_json()
+
+def test_actor_ref_compaction_preserves_best_valid_unique_ids():
+    events = _actor_events([(f"ev:{i:03}", 10, "same") for i in range(180)])
+    events += _actor_events([("ev:179", 95, "same"), ("alice@example.com", 99, "same")] * 20)
+    frame = _build(events=events)
+    cap = SITUATION_FRAME_ACTOR_CAPS["evidence_refs"]
+    assert frame.actors[0].evidence_refs == ("ev:179", *(f"ev:{i:03}" for i in range(cap - 1)))
+    assert _build(events=events[::-1]).to_canonical_json() == frame.to_canonical_json()
