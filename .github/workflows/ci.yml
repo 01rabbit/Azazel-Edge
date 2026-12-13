@@ -912,7 +912,40 @@ jobs:
             natural-close-recv-public/case-index.json
           if-no-files-found: error
 
+  systemd-scope:
+    name: Check whether real systemd tests are needed
+    runs-on: ubuntu-latest
+    outputs:
+      ui_only: ${{ steps.scope.outputs.ui_only }}
+    steps:
+      - uses: actions/checkout@v4
+        if: github.event_name != 'workflow_dispatch'
+        with:
+          fetch-depth: 0
+      - id: scope
+        if: github.event_name != 'workflow_dispatch'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          # PRs use their merge base; pushes use the entire pushed range.
+          range="$BASE..$HEAD_SHA"
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            range="$BASE...$HEAD_SHA"
+          fi
+          # Disable rename detection so both sides of a cross-directory move count.
+          # A missing revision or other diff error defaults to running the matrix.
+          if git diff --quiet --no-renames "$range" -- . \
+              ':(exclude)azazel_edge_web/static/**' \
+              ':(exclude)azazel_edge_web/templates/**' \
+              ':(exclude)tests/touch_console_logic.test.js' \
+              ':(exclude)tests/sentinel_console_logic.test.js'; then
+            echo 'ui_only=true' >> "$GITHUB_OUTPUT"
+          fi
+
   outcome-systemd:
+    needs: systemd-scope
+    if: ${{ !cancelled() && needs.systemd-scope.outputs.ui_only != 'true' }}
     name: Outcome real systemd (${{ matrix.flavor }}, no OS reboot)
     runs-on: ubuntu-24.04
     strategy:
