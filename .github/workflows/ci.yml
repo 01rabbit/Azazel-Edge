@@ -1321,6 +1321,21 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # Lints run on a pinned toolchain so a runner image update cannot add
+      # new lints and fail unrelated changes; bump it on purpose.
+      - name: Install the lint toolchain
+        run: rustup toolchain install 1.95.0 --profile minimal --component rustfmt,clippy
+
+      - name: Check Rust formatting
+        run: |
+          cd rust/azazel-edge-core
+          cargo +1.95.0 fmt --check
+
+      - name: Run clippy
+        run: |
+          cd rust/azazel-edge-core
+          cargo +1.95.0 clippy --locked --all-targets -- -D warnings
+
       - name: Run Rust tests
         run: |
           cd rust/azazel-edge-core
