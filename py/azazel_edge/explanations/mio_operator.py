@@ -44,6 +44,12 @@ def reasoning_view(raw, display, now=None):
     if display.get('is_current') is not True:
         return result
     safe = display.get('advisory') or {}
+    binding = display.get('handoff_binding') or {}
+    # Missing IDs can compare equal on both sides of an older envelope.
+    # Every selectable trace needs three explicit, projected identifiers.
+    if (not binding.get('edge_trace_id') or not safe.get('trace_id') or not safe.get('frame_id')
+            or not display.get('generation') or not (display.get('source_context') or {}).get('event_key')):
+        return result
     model = display.get('model_analysis') or {}
     disposition = safe.get('cycle_disposition')
     if disposition and disposition != 'current':

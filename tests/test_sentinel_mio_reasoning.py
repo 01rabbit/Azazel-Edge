@@ -167,3 +167,11 @@ def test_panel_authority_and_expiry_in_both_languages():
     if node is None:
         pytest.skip('Node unavailable')
     subprocess.run([node, str(Path(__file__).with_name('sentinel_mio_reasoning.test.js'))], check=True)
+
+
+def test_two_missing_ids_cannot_bind_hypotheses():
+    raw = envelope()
+    del raw['advisory']['frame_id']
+    del raw['handoff_binding']['frame_id']
+    view = project(raw)
+    assert view['status'] == 'unavailable' and 'hypotheses' not in view
