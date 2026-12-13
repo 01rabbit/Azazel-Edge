@@ -279,6 +279,19 @@ class GoldenReplaySemanticsTests(unittest.TestCase):
         self.assertEqual(effect["mechanism_id"], stages["correlation"]["mechanism_id"])
         self.assertEqual(effect["objective_id"], stages["objective"]["objective_id"])
 
+    def test_applied_receipt_without_readback_does_not_establish_observation(self) -> None:
+        fixture = load_fixture()
+        decision_id = self.by_action["throttle"]["stages"]["correlation"]["decision_id"]
+        steps = fixture["boots"][0]["steps"]
+        probes = [step for step in steps if step.get("decision_id") == decision_id and "results" in step]
+        self.assertEqual(len(probes), 1)
+        steps.remove(probes[0])
+        result = run_golden_replay(fixture)
+        stages = next(item["stages"] for item in result["decisions"] if item["action"] == "throttle")
+        self.assertEqual(stages["execution"]["status"], "applied")
+        self.assertIsNone(stages["mechanism_postcondition"])
+        self.assertEqual(stages["outcome"]["assessment"], OutcomeAssessment.INCONCLUSIVE.value)
+
     def test_failed_isolate_has_no_mechanism_outcome_or_effect(self) -> None:
         stages = self.by_action["isolate"]["stages"]
         self.assertEqual(stages["execution"]["status"], "failed")
