@@ -462,8 +462,8 @@ impl Sha256 {
             v[1] = v[0];
             v[0] = t1.wrapping_add(t2);
         }
-        for i in 0..8 {
-            self.state[i] = self.state[i].wrapping_add(v[i]);
+        for (word, add) in self.state.iter_mut().zip(v) {
+            *word = word.wrapping_add(add);
         }
     }
     pub fn hex(&self) -> String {

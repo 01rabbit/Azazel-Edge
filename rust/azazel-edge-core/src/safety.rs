@@ -783,11 +783,10 @@ pub fn interface_ipv4(iface: &str) -> Option<std::net::Ipv4Addr> {
             if !item.ifa_name.is_null()
                 && !item.ifa_addr.is_null()
                 && (*item.ifa_addr).sin_family == AF_INET
+                && CStr::from_ptr(item.ifa_name).to_bytes() == iface.as_bytes()
             {
-                if CStr::from_ptr(item.ifa_name).to_bytes() == iface.as_bytes() {
-                    found = Some(std::net::Ipv4Addr::from((*item.ifa_addr).sin_addr));
-                    break;
-                }
+                found = Some(std::net::Ipv4Addr::from((*item.ifa_addr).sin_addr));
+                break;
             }
             cursor = item.ifa_next;
         }

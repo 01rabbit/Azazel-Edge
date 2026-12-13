@@ -576,6 +576,9 @@ fn drain_capture<R: Read>(mut reader: R, limit: usize) -> Result<(String, bool),
     ))
 }
 
+// Each argument is a distinct field of the signed task; a parameter struct
+// would only rename them.
+#[allow(clippy::too_many_arguments)]
 pub fn build_release_task(
     trace_id: &str,
     action: &str,
@@ -1040,6 +1043,8 @@ fn cooldown_running(task: &mut ReleaseTask, now: &LeaseNow) -> (Option<f64>, boo
 }
 
 /// What admission did with a new restriction.
+// Boxing the task would change every match site for a short-lived value.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq)]
 pub enum Admission {
     /// A new lease was written as `prepared`; apply it, then activate or
@@ -2128,7 +2133,7 @@ pub fn foreign_ct_mark_use<R: ReleaseCommandRunner>(runner: &R) -> Result<Option
                     if xt
                         .get("name")
                         .and_then(Value::as_str)
-                        .map_or(false, |n| n.eq_ignore_ascii_case("connmark"))
+                        .is_some_and(|n| n.eq_ignore_ascii_case("connmark"))
                     {
                         return true;
                     }
@@ -2146,8 +2151,8 @@ pub fn foreign_ct_mark_use<R: ReleaseCommandRunner>(runner: &R) -> Result<Option
         let owned = rule
             .get("comment")
             .and_then(Value::as_str)
-            .map_or(false, valid_owner_token);
-        if !owned && rule.get("expr").map_or(false, uses_ct_mark) {
+            .is_some_and(valid_owner_token);
+        if !owned && rule.get("expr").is_some_and(uses_ct_mark) {
             return Ok(Some(format!(
                 "{}/{}/{}",
                 rule.get("table").and_then(Value::as_str).unwrap_or("?"),
@@ -2353,7 +2358,7 @@ fn nft_rule_semantics_match(task: &ReleaseTask, rule: &Value) -> bool {
             && match_value(exprs, "tcp", "dport").and_then(value_u16)
                 == Some(task.destination_port)
             && exprs.iter().any(|expr| {
-                expr.get("mangle").map_or(false, |m| {
+                expr.get("mangle").is_some_and(|m| {
                     m.get("key")
                         .and_then(|k| k.get("ct"))
                         .and_then(|c| c.get("key"))
@@ -2630,6 +2635,7 @@ fn abs_diff(left: u64, right: u64) -> u64 {
     left.max(right) - left.min(right)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn outcome_for(
     task: &ReleaseTask,
     now_epoch: f64,
@@ -4207,8 +4213,10 @@ mod tests {
         // older owner leaves them; the sweep then supersedes the older one.
         old.status = "active".to_string();
         newer.status = "active".to_string();
-        let mut ledger = ReleaseLedger::default();
-        ledger.tasks = vec![old.clone(), newer];
+        let mut ledger = ReleaseLedger {
+            tasks: vec![old.clone(), newer],
+            ..Default::default()
+        };
         save_ledger(&path, &mut ledger).unwrap();
         let runner = FakeRunner::new(Vec::new());
         let outcomes =
@@ -4675,8 +4683,10 @@ mod tests {
         );
         // The ledger is still read: the malformed leases are rolled back, the
         // well-formed one is left alone.
-        let mut ledger = ReleaseLedger::default();
-        ledger.tasks = vec![good.clone(), bad_id.clone(), bad_deadline.clone()];
+        let mut ledger = ReleaseLedger {
+            tasks: vec![good.clone(), bad_id.clone(), bad_deadline.clone()],
+            ..Default::default()
+        };
         save_ledger(&path, &mut ledger).unwrap();
         let runner = FakeRunner::new(vec![
             ok_json(json!({"nftables": []})),
@@ -5226,8 +5236,10 @@ mod tests {
     }
 
     fn write_ledger(path: &str, tasks: Vec<ReleaseTask>) {
-        let mut ledger = ReleaseLedger::default();
-        ledger.tasks = tasks;
+        let mut ledger = ReleaseLedger {
+            tasks,
+            ..Default::default()
+        };
         save_ledger(path, &mut ledger).unwrap();
     }
 

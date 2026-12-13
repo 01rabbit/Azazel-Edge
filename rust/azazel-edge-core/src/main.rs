@@ -70,6 +70,8 @@ struct Config {
     defense_allow_high_impact_auto: bool,
     defense_iface: String,
     defense_honeypot_port: u16,
+    // Recorded with the loaded policy but not read back yet.
+    #[allow(dead_code)]
     redirect_policy_path: String,
     redirect_policy: Option<RedirectPolicyConfig>,
     redirect_policy_source: String,
@@ -166,6 +168,8 @@ struct RedirectPolicyConfig {
     unsupported_port_action: String,
     #[serde(default = "default_isolate")]
     high_risk_unsupported_port_action: String,
+    // Parsed and validated but not consulted by the arbiter yet.
+    #[allow(dead_code)]
     #[serde(default = "default_throttle")]
     scan_burst_action: String,
     /// Where the deployment writes the decoy separation evidence
@@ -879,12 +883,12 @@ fn run_command_with_timeout(argv: &[String], timeout: Duration) -> Result<(), St
 /// to notification, flow-scoped temporary restriction and decoy redirect.
 fn action_allowlist(level: &str, high_impact_auto: bool) -> Vec<String> {
     match level {
-        "full-auto" => vec!["observe", "notify", "throttle", "redirect"]
+        "full-auto" => ["observe", "notify", "throttle", "redirect"]
             .iter()
             .map(|s| s.to_string())
             .collect(),
         "semi-auto" => {
-            let mut base = vec!["observe", "notify", "throttle"]
+            let mut base = ["observe", "notify", "throttle"]
                 .iter()
                 .map(|s| s.to_string())
                 .collect::<Vec<String>>();
@@ -1630,7 +1634,7 @@ fn resolve_redirect_decision(
                 "{}; unsupported port={} fallback={}",
                 decision.reason, ev.target_port, fallback
             );
-            return (adjusted, metadata);
+            (adjusted, metadata)
         }
         None => {
             if cfg
@@ -1763,7 +1767,7 @@ fn forward_report_due(
     delivered: Option<ForwardCounts>,
     since_queued: Option<Duration>,
 ) -> bool {
-    delivered != Some(current) || since_queued.map_or(true, |d| d >= FORWARD_STATS_HEARTBEAT)
+    delivered != Some(current) || since_queued.is_none_or(|d| d >= FORWARD_STATS_HEARTBEAT)
 }
 
 /// Paces the reports from the detection loop. Never waits: considering a
@@ -1785,7 +1789,7 @@ impl ForwardReporter {
     fn tick(&mut self, now: Instant, queue: impl FnOnce() -> bool) {
         if self
             .last_check
-            .map_or(false, |c| now.duration_since(c) < FORWARD_STATS_INTERVAL)
+            .is_some_and(|c| now.duration_since(c) < FORWARD_STATS_INTERVAL)
         {
             return;
         }
@@ -2067,10 +2071,7 @@ fn append_evidence(path: &Path, event: &Value, cap_bytes: u64) -> std::io::Resul
     fs::create_dir_all(parent)?;
     if let Ok(meta) = fs::symlink_metadata(path) {
         if meta.file_type().is_symlink() {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::Other,
-                "evidence spool path is a symlink",
-            ));
+            return Err(std::io::Error::other("evidence spool path is a symlink"));
         }
         if meta.len() >= cap_bytes {
             let mut rotated = path.as_os_str().to_owned();
@@ -2086,8 +2087,7 @@ fn append_evidence(path: &Path, event: &Value, cap_bytes: u64) -> std::io::Resul
     // shows what the cap dropped.
     record["evidence_spool"] =
         json!({"seq": seq, "since": process_start(), "cap_bytes": cap_bytes});
-    let mut line = serde_json::to_vec(&record)
-        .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
+    let mut line = serde_json::to_vec(&record).map_err(std::io::Error::other)?;
     line.push(b'\n');
     let created = !path.exists();
     let mut file = OpenOptions::new()
@@ -2301,7 +2301,7 @@ fn capacity_notice(cfg: &Config, last_state: &mut String, last_notice: &mut Opti
     let state = capacity["state"].as_str().unwrap_or("ok").to_string();
     let due = state != "ok"
         && (state != *last_state
-            || last_notice.map_or(true, |at| at.elapsed() >= CAPACITY_NOTICE_INTERVAL));
+            || last_notice.is_none_or(|at| at.elapsed() >= CAPACITY_NOTICE_INTERVAL));
     if due {
         let event = json!({
             "release_ledger_capacity": capacity,
@@ -4460,6 +4460,7 @@ mod tests {
     #[test]
     fn an_apply_failure_timeout_or_readback_mismatch_is_never_applied_and_is_released_at_once() {
         let dir = test_dir("fail");
+        #[allow(clippy::type_complexity)]
         let cases: Vec<(Result<(), String>, Result<bool, String>, &str, &str)> = vec![
             (
                 Err("command timeout after 3s: nft ...".to_string()),

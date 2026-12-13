@@ -20,6 +20,7 @@
 //!   number and the interval since that write are recorded as the gap;
 //! * a run with any write, sync or state failure is never recorded as a
 //!   clean stop.
+//!
 //! If the spool cannot be opened at all, the core keeps running and says on
 //! stderr, once a minute, how many undelivered lines were not kept.
 
@@ -350,10 +351,7 @@ fn write_state(path: &Path, state: &SpoolState) -> std::io::Result<()> {
         .truncate(true)
         .mode(0o600)
         .open(&tmp)?;
-    file.write_all(
-        &serde_json::to_vec(state)
-            .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?,
-    )?;
+    file.write_all(&serde_json::to_vec(state).map_err(std::io::Error::other)?)?;
     file.sync_all()?;
     fs::rename(&tmp, path)?;
     if let Some(dir) = path.parent() {
@@ -404,10 +402,7 @@ fn repair_tail(path: &Path) -> std::io::Result<bool> {
 fn open_segment(path: &Path) -> std::io::Result<File> {
     if let Ok(meta) = fs::symlink_metadata(path) {
         if meta.file_type().is_symlink() {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::Other,
-                "spool path is a symlink",
-            ));
+            return Err(std::io::Error::other("spool path is a symlink"));
         }
     }
     OpenOptions::new()
@@ -682,7 +677,7 @@ pub fn record(line: &str) {
     if !ACCOUNTS.record_into(SPOOL.get(), line, None) {
         let lost = UNAVAILABLE_LOST.fetch_add(1, Ordering::Relaxed) + 1;
         let mut last = UNAVAILABLE_NOTICE.lock().unwrap_or_else(|e| e.into_inner());
-        if last.map_or(true, |at| at.elapsed() >= UNAVAILABLE_NOTICE_EVERY) {
+        if last.is_none_or(|at| at.elapsed() >= UNAVAILABLE_NOTICE_EVERY) {
             eprintln!(
                 "undelivered spool unavailable: {} undelivered decision(s) not kept since start",
                 lost
@@ -933,10 +928,7 @@ mod tests {
     }
 
     fn failing_repair(_: &Path) -> std::io::Result<bool> {
-        Err(std::io::Error::new(
-            std::io::ErrorKind::Other,
-            "injected repair failure",
-        ))
+        Err(std::io::Error::other("injected repair failure"))
     }
 
     /// Re523-03: while the tail cannot be verified nothing is appended; the

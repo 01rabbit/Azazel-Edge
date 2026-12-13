@@ -1,0 +1,2 @@
+# Lowest rustc that builds the core: the Debian trixie toolchain the installer uses.
+msrv = "1.85"

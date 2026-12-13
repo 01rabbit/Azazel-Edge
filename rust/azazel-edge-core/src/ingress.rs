@@ -217,6 +217,7 @@ pub struct PollReport {
 }
 
 impl PollReport {
+    #[cfg(test)]
     pub fn shed_total(&self) -> u64 {
         self.shed.iter().sum()
     }
@@ -1013,10 +1014,7 @@ pub fn append_audit_record(path: &Path, record: &Value, cap_bytes: u64) -> io::R
     }
     if let Ok(meta) = fs::symlink_metadata(path) {
         if meta.file_type().is_symlink() {
-            return Err(io::Error::new(
-                io::ErrorKind::Other,
-                "ingress audit path is a symlink",
-            ));
+            return Err(io::Error::other("ingress audit path is a symlink"));
         }
         if meta.len() >= cap_bytes {
             let mut rotated = path.as_os_str().to_owned();
@@ -1025,8 +1023,7 @@ pub fn append_audit_record(path: &Path, record: &Value, cap_bytes: u64) -> io::R
         }
     }
     let mut file = open_audit_file(path)?;
-    let mut line =
-        serde_json::to_vec(record).map_err(|e| io::Error::new(io::ErrorKind::Other, e))?;
+    let mut line = serde_json::to_vec(record).map_err(io::Error::other)?;
     line.push(b'\n');
     file.write_all(&line)?;
     file.sync_data()
@@ -1366,7 +1363,7 @@ mod tests {
         let path = temp_path("oversize");
         let mut body = line("alert", 1).into_bytes();
         body.extend_from_slice(b"{\"event_type\":\"alert\",\"payload\":\"");
-        body.extend(std::iter::repeat(b'a').take(20_000));
+        body.extend(std::iter::repeat_n(b'a', 20_000));
         body.extend_from_slice(b"\"}\n");
         body.extend_from_slice(line("alert", 2).as_bytes());
         write_bytes(&path, &body);
@@ -1391,7 +1388,7 @@ mod tests {
     fn an_oversized_line_without_its_newline_yet_is_skipped_across_polls() {
         let path = temp_path("oversize2");
         let mut body = b"{\"event_type\":\"flow\",\"x\":\"".to_vec();
-        body.extend(std::iter::repeat(b'a').take(5000));
+        body.extend(std::iter::repeat_n(b'a', 5000));
         write_bytes(&path, &body);
         let mut r = IngressReader::new(
             0,
@@ -1462,7 +1459,7 @@ mod tests {
     fn the_work_time_limit_also_bounds_a_continuing_oversized_skip() {
         let path = temp_path("skiptime");
         let mut body = b"{\"event_type\":\"flow\",\"x\":\"".to_vec();
-        body.extend(std::iter::repeat(b'a').take(200_000));
+        body.extend(std::iter::repeat_n(b'a', 200_000));
         body.extend_from_slice(b"\"}\n");
         body.extend_from_slice(line("alert", 5).as_bytes());
         write_bytes(&path, &body);
