@@ -39,7 +39,7 @@ from typing import Dict, Any, Optional, Iterator, Tuple, List
 from urllib.request import Request, urlopen
 from urllib.parse import quote
 
-from azazel_edge_web.knowledge_receipt import operator_mio_payload, sentinel_knowledge_advisory
+from azazel_edge_web.knowledge_receipt import operator_mio_payload
 
 from azazel_edge_web.io_helpers import (
     _append_jsonl,
@@ -49,6 +49,7 @@ from azazel_edge_web.io_helpers import (
     _tail_jsonl,
     _write_json_file,
 )
+from azazel_edge_web.knowledge_receipt import sentinel_knowledge_advisory
 from azazel_edge_web.auth import (
     _audit_authz_event,
     _authenticate_request,

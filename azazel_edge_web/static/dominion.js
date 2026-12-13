@@ -94,6 +94,7 @@ function facts(id, pairs) {
 function render() {
     const state = bundle.state || {}, path = bundle.summary?.noc_focus?.path_health || {};
     const decision = bundle.decision_focus?.decision || {}, trace = bundle.decision_focus?.audit?.trace_id;
+    window.renderSentinelKnowledge(bundle.knowledge_advisory, {offline, accessDenied});
     const queues = bundle.evidence?.alert_queues || {};
     const count = Number.isInteger(queues.now?.count) && queues.now.count >= 0 ? queues.now.count : null;
     const epoch = state.snapshot_epoch;
@@ -118,7 +119,6 @@ function render() {
     facts('panel-soc',[['即応キュー',count],...(queues.now?.items || []).slice(0,24).map(row => [row.ts_iso || '保持アラート',row.signature || row.attack_type])]);
     facts('panel-noc',[['経路',path.status],['インターネット到達性',path.internet_check]]);
     facts('panel-loop',[['Edge 判断',decision.action],['理由',decision.reason],['判断トレース',trace]]);
-    window.renderSentinelKnowledge(bundle.knowledge_advisory, {offline, accessDenied});
     facts('panel-sustainment',[['CPU 使用率',cpu],['観測時刻',stamp]]);
     facts('panel-recovery',[['観測状態',status],['最終観測',stamp]]);
     facts('panel-mio',[['助言処理',advisory],['判断権限','Edge アービタ']]);
