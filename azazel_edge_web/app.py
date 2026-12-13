@@ -40,6 +40,7 @@ from urllib.request import Request, urlopen
 from urllib.parse import quote
 
 from azazel_edge_web.knowledge_receipt import operator_mio_payload
+from azazel_edge.sensors.opencanary_status import redirect_status
 
 from azazel_edge_web.io_helpers import (
     _append_jsonl,
@@ -6206,6 +6207,12 @@ def api_dashboard_trends():
     return jsonify(_dashboard_trends_payload(limit=limit, window_sec=window_sec)), 200
 
 
+@app.route("/api/opencanary/redirect-status", methods=["GET"])
+@require_token()
+def api_opencanary_redirect_status():
+    return jsonify(redirect_status()), 200
+
+
 def _deception_az06_payload() -> Dict[str, Any]:
     """AZ-06 Azazel-Deception advisory-only status for the SENTINEL console.
 
@@ -6392,6 +6399,7 @@ def api_dashboard_bundle():
                 "mattermost": mattermost,
                 "operator_progress_state": operator_progress,
                 "handoff_brief_pack": handoff_pack,
+                "opencanary_redirect": redirect_status(),
                 "deception_az06": _deception_az06_payload(),
             }
         ),

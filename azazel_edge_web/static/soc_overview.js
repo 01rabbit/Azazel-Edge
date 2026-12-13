@@ -99,10 +99,13 @@
         if (expiryTimer) window.clearTimeout(expiryTimer);
         if (model.freshness === 'current') expiryTimer = window.setTimeout(render, Math.max(200, (model.epoch + 31 - Date.now() / 1000) * 1000));
         root.dataset.freshness = model.freshness;
-        var freshnessLabel = tr('overview.' + model.freshness);
+        var freshnessLabel = {
+            current: tr('overview.current'), stale: tr('overview.stale'),
+            offline: tr('overview.offline'), unknown: tr('overview.unknown')
+        }[model.freshness];
         var inspectSystem = model.freshness !== 'current' || model.queueNow === null;
         var verdict = model.freshness !== 'current' ? freshnessLabel :
-            tr('overview.' + (model.queueNow === null ? 'unknown_queue' : model.queueNow > 0 ? 'urgent' : 'quiet'));
+            model.queueNow === null ? tr('overview.unknown_queue') : model.queueNow > 0 ? tr('overview.urgent') : tr('overview.quiet');
         if (document.getElementById('fieldVerdict').textContent !== verdict) put('fieldVerdict', verdict);
         var next = document.getElementById('fieldNext');
         next.dataset.target = inspectSystem ? 'system' : 'queue';
