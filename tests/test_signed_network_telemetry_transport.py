@@ -236,6 +236,24 @@ def test_initial_absence_only_wait_has_unique_raw_samples_before_success(
     assert [row["listener"] for row in receipt["samples"]] == [None, value["listener"]]
 
 
+def isolated_clock(monkeypatch, monotonic=None, sleep=None):
+    """Give the transport helper its own clock instead of patching ``time``.
+
+    Patching ``time.monotonic`` on the shared module lets any other caller in
+    the process (background threads of the full suite included) consume a
+    finite tick list, which ended a test with ``StopIteration``.
+    """
+    real = t.time
+    monkeypatch.setattr(
+        t,
+        "time",
+        SimpleNamespace(
+            monotonic=monotonic or real.monotonic,
+            sleep=sleep or real.sleep,
+        ),
+    )
+
+
 @pytest.mark.parametrize(
     "phase",
     [
@@ -246,6 +264,7 @@ def test_initial_absence_only_wait_has_unique_raw_samples_before_success(
         "live-after-terminal",
     ],
 )
+
 def test_later_absence_never_waits_or_retries(tmp_path, monkeypatch, phase):
     auth = fixture(tmp_path, monkeypatch, None)
     original = t.p.cg._kernel_text
@@ -256,8 +275,9 @@ def test_later_absence_never_waits_or_retries(tmp_path, monkeypatch, phase):
         if path.endswith("/net/unix")
         else original(path, limit),
     )
-    monkeypatch.setattr(
-        t.time, "sleep", lambda seconds: pytest.fail("later phase must not poll")
+    isolated_clock(
+        monkeypatch,
+        sleep=lambda seconds: pytest.fail("later phase must not poll"),
     )
     with pytest.raises(AssertionError, match="listener absent"):
         t.witness_binding(auth, [5, 20], tmp_path, phase, COOKIE)
@@ -277,8 +297,11 @@ def test_initial_absence_timeout_stays_blocked_without_extra_sample(
         else original(path, limit),
     )
     ticks = iter([0, 0, 3])  # Deadline, post-sample, absence decision.
-    monkeypatch.setattr(t.time, "monotonic", lambda: next(ticks))
-    monkeypatch.setattr(t.time, "sleep", lambda seconds: pytest.fail("expired wait"))
+    isolated_clock(
+        monkeypatch,
+        monotonic=lambda: next(ticks),
+        sleep=lambda seconds: pytest.fail("expired wait"),
+    )
     with pytest.raises(AssertionError, match="listener absent"):
         t.witness_binding(auth, [5, 20], tmp_path, "initialize-initial", COOKIE)
     assert not (tmp_path / "witness-initialize-initial-sample-1.json").exists()
@@ -551,8 +574,7 @@ def test_initial_absence_still_hits_existing_101_sample_cap(tmp_path, monkeypatc
         return original(path, limit)
 
     monkeypatch.setattr(t.p.cg, "_kernel_text", absent)
-    monkeypatch.setattr(t.time, "monotonic", lambda: 0)
-    monkeypatch.setattr(t.time, "sleep", lambda seconds: None)
+    isolated_clock(monkeypatch, monotonic=lambda: 0, sleep=lambda seconds: None)
     with pytest.raises(AssertionError, match="listener absent"):
         t.witness_binding(auth, [5, 20], tmp_path, "initialize-initial", COOKIE)
     receipt = json.loads((tmp_path / "witness-initialize-initial.json").read_bytes())
