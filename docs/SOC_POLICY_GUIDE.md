@@ -57,7 +57,6 @@ redirect_policy:
     8080: 18080
   unsupported_port_action: notify
   high_risk_unsupported_port_action: notify
-  scan_burst_action: throttle
   decoy_separation_evidence_path: /run/azazel-edge/decoy-separation.json
   decoy_evidence_max_age_sec: 600
 ```
@@ -71,6 +70,7 @@ Behavior:
 - If policy file is absent, runtime keeps backward compatibility with `AZAZEL_DEFENSE_HONEYPOT_PORT` and marks fallback in enforcement metadata.
 - If policy file is invalid, runtime fails safe to `notify` (no blind redirect).
 - If policy is present but `enabled: false`, runtime fails safe to `notify`.
+- `scan_burst_action` is retired (#656). The arbiter never consulted it; an older policy that still sets it loads as before, the key is ignored, and the core logs once at load that it has no effect.
 
 Important:
 

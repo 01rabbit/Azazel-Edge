@@ -168,10 +168,6 @@ struct RedirectPolicyConfig {
     unsupported_port_action: String,
     #[serde(default = "default_isolate")]
     high_risk_unsupported_port_action: String,
-    // Parsed and validated but not consulted by the arbiter yet.
-    #[allow(dead_code)]
-    #[serde(default = "default_throttle")]
-    scan_burst_action: String,
     /// Where the deployment writes the decoy separation evidence
     /// (`safety::check_decoy_evidence`). Without it no redirect is executed.
     #[serde(default)]
@@ -194,10 +190,6 @@ fn default_isolate() -> String {
     "notify".to_string()
 }
 
-fn default_throttle() -> String {
-    "throttle".to_string()
-}
-
 /// A fallback the redirect policy may name. `isolate` (and `redirect`,
 /// which would loop) are not automatic fallbacks: they become `notify`
 /// whatever the file says.
@@ -218,7 +210,30 @@ fn load_redirect_policy(path: &str) -> Result<Option<RedirectPolicyConfig>, Stri
         fs::read_to_string(source).map_err(|e| format!("redirect_policy_read_failed:{}", e))?;
     let parsed: RedirectPolicyRoot =
         serde_yaml::from_str(&raw).map_err(|e| format!("redirect_policy_parse_failed:{}", e))?;
+    for key in retired_redirect_policy_keys(&raw) {
+        eprintln!(
+            "redirect policy {}: key {} is retired, has no effect and is ignored",
+            path, key
+        );
+    }
     Ok(parsed.redirect_policy)
+}
+
+/// Keys an older redirect policy may still carry. They are accepted and
+/// ignored so the file keeps loading; the arbiter never consulted them.
+const RETIRED_REDIRECT_POLICY_KEYS: [&str; 1] = ["scan_burst_action"];
+
+fn retired_redirect_policy_keys(raw: &str) -> Vec<&'static str> {
+    let Ok(root) = serde_yaml::from_str::<serde_yaml::Value>(raw) else {
+        return Vec::new();
+    };
+    let Some(policy) = root.get("redirect_policy") else {
+        return Vec::new();
+    };
+    RETIRED_REDIRECT_POLICY_KEYS
+        .into_iter()
+        .filter(|key| policy.get(*key).is_some())
+        .collect()
 }
 
 fn now_epoch() -> f64 {
@@ -2967,6 +2982,58 @@ mod tests {
     /// The event the AI agent records P0 decisions from has the shape the
     /// Python side is tested against (tests/fixtures/rust_core_event_v1.json).
     #[test]
+    fn a_policy_with_the_retired_scan_burst_action_still_loads_and_decides_the_same() {
+        let dir = test_dir("retired_scan_burst");
+        let current = fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../config/redirect_policy.yaml"
+        ))
+        .expect("policy");
+        assert!(retired_redirect_policy_keys(&current).is_empty());
+        let older = current.replacen(
+            "redirect_policy:\n",
+            "redirect_policy:\n  scan_burst_action: isolate\n",
+            1,
+        );
+        assert_eq!(
+            retired_redirect_policy_keys(&older),
+            vec!["scan_burst_action"]
+        );
+        let current_path = dir.join("current.yaml");
+        let older_path = dir.join("older.yaml");
+        fs::write(&current_path, &current).expect("write");
+        fs::write(&older_path, &older).expect("write");
+        let load = |p: &Path| {
+            load_redirect_policy(p.to_str().expect("path"))
+                .expect("loads")
+                .expect("present")
+        };
+        let (a, b) = (load(&current_path), load(&older_path));
+        for port in [0_u16, 22, 80, 443, 5432] {
+            for severity in [2_u8, 9] {
+                let mut ev = sample_event();
+                ev.severity = severity;
+                ev.target_port = port;
+                ev.technique_ids = vec!["T1046".to_string()];
+                let decision = decide_defense(&ev);
+                let enforce = |policy: &RedirectPolicyConfig| {
+                    let mut cfg = sample_cfg();
+                    cfg.redirect_policy = Some(policy.clone());
+                    cfg.redirect_policy_source = "file:x".to_string();
+                    let e = maybe_enforce(&ev, &decision, &cfg);
+                    let mut v = serde_json::to_value(&e).expect("json");
+                    // Taken from the clock at each call; not part of the decision.
+                    v["metadata"]
+                        .as_object_mut()
+                        .map(|m| m.remove("release_due_epoch"));
+                    v
+                };
+                assert_eq!(enforce(&a), enforce(&b));
+            }
+        }
+    }
+
+    #[test]
     fn the_core_event_has_the_shape_the_agent_is_tested_against() {
         let fixture: Value = serde_json::from_str(include_str!(
             "../../../tests/fixtures/rust_core_event_v1.json"
@@ -3999,7 +4066,6 @@ mod tests {
             ]),
             unsupported_port_action: "notify".to_string(),
             high_risk_unsupported_port_action: "isolate".to_string(),
-            scan_burst_action: "throttle".to_string(),
             decoy_separation_evidence_path: String::new(),
             decoy_evidence_max_age_sec: 600,
         });
@@ -4299,7 +4365,6 @@ mod tests {
                     prepared_ports: HashMap::new(),
                     unsupported_port_action: "isolate".to_string(),
                     high_risk_unsupported_port_action: "ISOLATE".to_string(),
-                    scan_burst_action: "isolate".to_string(),
                     decoy_separation_evidence_path: String::new(),
                     decoy_evidence_max_age_sec: 600,
                 }),
