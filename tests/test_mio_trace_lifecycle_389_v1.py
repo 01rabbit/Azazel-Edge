@@ -338,7 +338,7 @@ def test_shipped_config_is_disabled_and_nothing_starts_the_port():
     # Nothing in the repository (except the port itself, the M.I.O. package,
     # docs and tests) names the config, the port, the sink or the key: no
     # unit, installer step, packaging or service reads or writes them.
-    skip_dirs = {ROOT / ".git", ROOT / "docs", ROOT / "tests", ROOT / "py" / "azazel_edge" / "mio", ROOT / "rust" / "azazel-edge-core" / "target"}
+    skip_dirs = {ROOT / ".git", ROOT / ".pytest_cache", ROOT / "docs", ROOT / "tests", ROOT / "py" / "azazel_edge" / "mio", ROOT / "rust" / "azazel-edge-core" / "target"}
     checked = 0
     for dirpath, dirnames, filenames in os.walk(ROOT):
         dirnames[:] = [d for d in dirnames if Path(dirpath, d) not in skip_dirs and d not in {".venv", "node_modules", "__pycache__"}]
