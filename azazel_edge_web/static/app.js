@@ -2586,9 +2586,9 @@ function updateActionBoard(actions, state) {
     updateToggleSummary(
         'actionBoardControlDetailsToggle',
         tr('dashboard.action_board_control_details_summary', 'Mode {mode}', {
-            mode: String(mode.current_mode || 'shield').toUpperCase(),
+            mode: String(mode.current_mode || 'unknown').toUpperCase(),
         }),
-        String(mode.current_mode || 'shield').toLowerCase() === 'shield'
+        String(mode.current_mode || 'unknown').toLowerCase() === 'shield'
             ? 'status-safe'
             : (String(mode.current_mode || '').toLowerCase() === 'scapegoat' ? 'status-caution' : 'status-neutral'),
     );
@@ -2860,7 +2860,7 @@ function updateCommStatus(mattermost) {
 }
 
 function updateControlButtons(summary) {
-    const currentMode = String(summary.mode?.current_mode || 'shield').toLowerCase();
+    const currentMode = String(summary.mode?.current_mode || 'unknown').toLowerCase();
     ['portal', 'shield', 'scapegoat'].forEach((mode) => {
         const btn = document.getElementById(`mode${capitalize(mode)}Btn`);
         if (!btn) return;
