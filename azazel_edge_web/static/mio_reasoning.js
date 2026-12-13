@@ -9,6 +9,11 @@ const MioReasoningPanel = (() => {
         unbound: ['対応する参照なし', 'Unbound'], no_match: ['該当する保持記録なし', 'No retained match']
     };
     const label = code => words[code] ? tr(...words[code]) : code;
+    const knowledgeLabels = {
+        available: ['取得済み', 'Available'], unavailable: ['取得不能', 'Unavailable'],
+        not_provided: ['未提供', 'Not provided'], timeout: ['タイムアウト', 'Timeout'],
+        malformed: ['形式不正', 'Malformed']
+    };
     const node = (tag, value) => {
         const el = document.createElement(tag);
         if (value !== undefined) el.textContent = value;
@@ -48,7 +53,9 @@ const MioReasoningPanel = (() => {
         deadline = setTimeout(() => render({status:'stale'}, false), Math.max(0, expires - Date.now()));
         field(meta, tr('観測時刻', 'Observed at'), view.observed_at);
         field(meta, tr('モデル状態 / モデル', 'Model status / model'), [view.model_status, view.model].filter(Boolean));
-        field(meta, tr('Knowledgeの取得状態', 'Knowledge status'), view.knowledge_status);
+        const knowledgeLabel = Object.hasOwn(knowledgeLabels, view.knowledge_status)
+            ? tr(...knowledgeLabels[view.knowledge_status]) : view.knowledge_status;
+        field(meta, tr('Knowledgeの取得状態', 'Knowledge status'), knowledgeLabel);
         field(meta, tr('状況フレーム', 'Situation frame'), view.frame_id);
         field(meta, tr('M.I.O.トレース', 'M.I.O. trace'), view.mio_trace_id);
         field(meta, tr('Edge判断トレース', 'Edge decision trace'), key);
