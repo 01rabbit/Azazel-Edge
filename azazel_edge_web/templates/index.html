@@ -7,6 +7,7 @@
     <link rel="stylesheet" href="/static/style.css?v={{ asset_version }}">
     <link rel="stylesheet" href="/static/sentinel.css?v={{ asset_version }}">
     <link rel="stylesheet" href="/static/soc_overview.css?v={{ asset_version }}">
+    <link rel="stylesheet" href="/static/dominion.css?v={{ asset_version }}">
 </head>
 <body data-audience="temporary" data-page="dashboard" class="az-boot">
     <div class="topbar-attn-stack">
@@ -68,18 +69,23 @@
 
     <main class="dashboard-shell" id="dashboardMain">
         <nav class="sentinel-tier-nav" id="sentinelTierNav" aria-label="SENTINEL console tiers">
+            <div class="dominion-brand">AZAZEL-EDGE<small>SENTINEL · Field COP</small></div>
             <div class="sentinel-tier-nav__group" role="list">
                 <button type="button" class="sentinel-tier-btn" id="sentinelTierOverview" data-sentinel-tier="overview" aria-current="page">
-                    <span class="sentinel-tier-dot" id="sentinelDotOverview" aria-hidden="true"></span>OVERVIEW<span class="sr-only" id="sentinelStatusOverview"></span>
+                    <span class="sentinel-tier-dot" id="sentinelDotOverview" aria-hidden="true"></span>{{ tr("dominion.dashboard", "Dashboard") }}<span class="sr-only" id="sentinelStatusOverview"></span>
                 </button>
                 <button type="button" class="sentinel-tier-btn" id="sentinelTierOperations" data-sentinel-tier="operations">
-                    <span class="sentinel-tier-dot" id="sentinelDotOperations" aria-hidden="true"></span>OPERATIONS<span class="sr-only" id="sentinelStatusOperations"></span>
+                    <span class="sentinel-tier-dot" id="sentinelDotOperations" aria-hidden="true"></span>{{ tr("dominion.operations", "SOC / NOC") }}<span class="sr-only" id="sentinelStatusOperations"></span>
                 </button>
+                <div class="dominion-rail-ops">
+                    <button type="button" class="sentinel-tier-btn" data-direct-op="soc">SOC — Security</button>
+                    <button type="button" class="sentinel-tier-btn" data-direct-op="noc">NOC — Network</button>
+                </div>
                 <button type="button" class="sentinel-tier-btn" id="sentinelTierEvidence" data-sentinel-tier="evidence">
-                    <span class="sentinel-tier-dot" id="sentinelDotEvidence" aria-hidden="true"></span>EVIDENCE<span class="sr-only" id="sentinelStatusEvidence"></span>
+                    <span class="sentinel-tier-dot" id="sentinelDotEvidence" aria-hidden="true"></span>Evidence / Recovery<span class="sr-only" id="sentinelStatusEvidence"></span>
                 </button>
                 <button type="button" class="sentinel-tier-btn" id="sentinelTierSystem" data-sentinel-tier="system">
-                    <span class="sentinel-tier-dot" id="sentinelDotSystem" aria-hidden="true"></span>SYSTEM<span class="sr-only" id="sentinelStatusSystem"></span>
+                    <span class="sentinel-tier-dot" id="sentinelDotSystem" aria-hidden="true"></span>Sustainment / System<span class="sr-only" id="sentinelStatusSystem"></span>
                 </button>
             </div>
             <a class="sentinel-nav-link" id="sentinelAskMioLink" href="/ops-comm">Ask M.I.O.</a>
@@ -1462,5 +1468,6 @@
     <script src="/static/app.js?v={{ asset_version }}"></script>
     <script src="/static/sentinel.js?v={{ asset_version }}"></script>
     <script src="/static/soc_overview.js?v={{ asset_version }}"></script>
+    <script src="/static/dominion.js?v={{ asset_version }}"></script>
 </body>
 </html>
