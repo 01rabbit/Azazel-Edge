@@ -140,6 +140,8 @@ deliberately).
 | L33 | `azazel_edge_web/templates/index.html:1171` and `azazel_edge_web/static/style.css:2651` | `gateway_controls`, `#modePortalBtn` | *Gateway Controls* card, button styles. | DSP | Legacy concept | Goes with L11. |
 | L34 | `azazel_edge_web/static/touch.js:341` | `The legacy concept mode (portal/shield/scapegoat) is deliberately not` | Touch console: not shown, not offered (#340); reads `mode_runtime.ok` only. | DSP | — (already compliant) | Held by T07. |
 
+The `shield` literals in `azazel_edge_web/static/dominion.js` select the SOC icon. Both uses describe presentation and carry no runtime state.
+
 ### 3.3 E-paper
 
 | # | File:line | Anchor | Use | Class | Target term | Migration note |

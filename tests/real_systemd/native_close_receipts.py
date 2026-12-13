@@ -115,7 +115,7 @@ def fd_object(pid, number):
     )
 
 
-def descriptor_inventory(actor):
+def _sample_descriptor_inventory(actor):
     pid = actor["pid"]
     result = dict(
         pid=pid, start_ticks=actor["start_ticks"], complete=False, entries=[], errors=[]
@@ -137,6 +137,22 @@ def descriptor_inventory(actor):
     except (OSError, AssertionError) as exc:
         result["errors"].append(dict(fd=None, error=str(exc)))
     return result
+
+
+def descriptor_inventory(actor):
+    # A live process can close a transient fd between readdir and fdinfo.
+    # Discard that whole sample. Never combine observations across attempts.
+    for attempt in range(3):
+        sample = _sample_descriptor_inventory(actor)
+        errors = sample["errors"]
+        if not errors or any(
+            error["fd"] is None or error["error"] != "FileNotFoundError"
+            for error in errors
+        ):
+            break
+        if attempt < 2:
+            time.sleep(0.01)
+    return sample
 
 
 def same_object(left, right):
