@@ -1,0 +1,37 @@
+# Edge reaction export v1
+
+Issue #305 tracks delivery. This producer contract targets Knowledge
+`POST /v1/reactions` at receiver commit `108e573`. Each NDJSON line describes
+one observed post-action window. The producer owns the following subset of
+the receiver schema.
+
+| Field | Source and meaning |
+| --- | --- |
+| edge_id | Configured identity of the reporting Edge. |
+| actor_key | Opaque correlation key scoped to the observed session. |
+| action_applied | Verified applied action. Receiver values are throttle, redirect, isolate, delay and deception. |
+| applied_at | RFC 3339 timestamp of application from the execution record. |
+| reaction_window_s | Positive integer observation window in seconds. |
+| reaction | Classification supported by observations in that window. |
+| evidence_refs | Nonempty list of references resolving locally to the application, decision and observation evidence used for the classification. |
+
+The receiver vocabulary is continued_scanning, shifted_port, shifted_protocol,
+shifted_target, followed_decoy, auth_pattern_changed, disengaged and unknown.
+Execution alone establishes no reaction. If the applied action cannot be
+verified, omit the record. If an applied action is verified but observation
+coverage ends early or a session disappears, use unknown. A disengaged
+classification requires affirmative evidence. Preserve coverage limitations
+with the referenced observation. Exclude raw events and inferred intent.
+
+## Delivery evidence
+
+HTTP 202 identifies a spooled batch. Use its batch_id with
+`GET /v1/ingest/{batch_id}` to check drained, valid and invalid. To verify
+delivery, compare the producer references against the stored reaction after
+drain. Duplicate submissions may each validate while yielding a single row.
+
+For outage acceptance, record the submitted, queued, dropped and received
+counts and compare decision latency before, during and after receiver
+unavailability. The decision path must never wait for HTTP. The receiver
+regression in Knowledge PR #143 covers backlog validation and duplicate
+storage. Sender outage and CF-20 measurements remain open.
