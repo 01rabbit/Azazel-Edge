@@ -85,6 +85,8 @@ struct Config {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct NormalizedEvent {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    flow_id: Option<u64>,
     ts: String,
     src_ip: String,
     dst_ip: String,
@@ -446,6 +448,10 @@ fn build_normalized_event(v: &Value) -> Option<NormalizedEvent> {
     let confidence = if sid > 0 { 90 } else { 50 };
 
     Some(NormalizedEvent {
+        flow_id: v
+            .get("flow_id")
+            .and_then(Value::as_u64)
+            .filter(|id| *id != 0),
         ts: v
             .get("timestamp")
             .and_then(|x| x.as_str())
@@ -2858,6 +2864,7 @@ mod tests {
 
     fn sample_event() -> NormalizedEvent {
         NormalizedEvent {
+            flow_id: None,
             ts: "2026-01-01T00:00:00Z".to_string(),
             src_ip: "10.0.0.8".to_string(),
             dst_ip: "10.0.0.1".to_string(),
