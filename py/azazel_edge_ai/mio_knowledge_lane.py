@@ -18,6 +18,36 @@ def _empty(status: str, generation: str = '', trace_id: str = '') -> dict[str, A
             'usage_status': 'not_applicable', 'is_current': False}
 
 
+# Knowledge's published /v1/context behavioral advisory vocabulary. Text reaching the
+# browser is generated locally from these codes; never carry raw remote prose or IOCs.
+ADVISORY_NOTICE = 'Recommendation is advisory. Final authority: Azazel-Edge Deterministic Arbiter.'
+BEHAVIOR_LIMITATIONS = ('Behavioral similarity is not attribution.', 'AI usage is not directly proven.', ADVISORY_NOTICE)
+BEHAVIOR_CLASSES = ('simple_scanner', 'scripted_automation', 'adaptive_probe', 'decoy_engaged',
+                    'disengaged_after_friction', 'unknown')
+
+
+def sentinel_context_summary(response: Mapping[str, Any]) -> dict[str, Any]:
+    """Project the optional console subset after the M.I.O. context contract validated."""
+    invalid = {'status': 'malformed'}
+    context, scope = response.get('threat_context'), response.get('multi_ioc_scope')
+    if (not isinstance(context, dict) or not isinstance(scope, dict)
+            or response.get('advisory_notice') != ADVISORY_NOTICE):
+        return invalid
+    matches, count = context.get('ioc_matches'), scope.get('matched_count')
+    if (type(matches) is not list or type(count) is not int or count != len(matches)
+            or not 0 <= count <= 32 or any(type(match) is not dict for match in matches)):
+        return invalid
+    summary = {'status': 'reported', 'match_count': count, 'behavior_class': None}
+    if 'behavioral_cti' in context:
+        behavior = context['behavioral_cti']
+        if (type(behavior) is not dict or behavior.get('behavior_seen_before') is not True
+                or behavior.get('behavior_class') not in BEHAVIOR_CLASSES
+                or behavior.get('limitations') != list(BEHAVIOR_LIMITATIONS)):
+            return invalid
+        summary['behavior_class'] = behavior['behavior_class']
+    return summary
+
+
 class LiveMioKnowledgeLane:
     """One latest-only queue and independent deadline, never waits on model consent."""
 
@@ -134,6 +164,7 @@ class LiveMioKnowledgeLane:
                     deadline = time.monotonic() + self.max_age_seconds
                     status, response = self._query(self._knowledge_input_snapshot(generation),
                                                    deadline=deadline, stale_check=stale)
+                    retrieved_at = time.time()
                     result['request_count'] = int(status not in {'disabled', 'missing_token',
                         'invalid_configuration', 'superseded'})
                     result['status'] = status if status in KNOWLEDGE_STATUSES else 'unavailable'
@@ -142,6 +173,8 @@ class LiveMioKnowledgeLane:
                         result['status'] = 'projected' if projected else 'rejected'
                         if isinstance(projected, Mapping) and len(json.dumps(projected)) <= 4096:
                             result['projection'] = dict(projected)
+                            if 'sentinel_context' in projected:
+                                result['retrieved_at'] = retrieved_at
                             result['source_freshness_verification'] = 'reported_unverified_at_lookup'
                     if time.monotonic() >= deadline:
                         result['status'] = 'timeout'

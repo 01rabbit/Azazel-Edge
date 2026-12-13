@@ -1,9 +1,11 @@
 """Read-only display projection; never use Knowledge metadata as control input."""
 from datetime import datetime, timezone
 import math
+import os
 import re
 import time
 
+from azazel_edge_ai.mio_knowledge_lane import ADVISORY_NOTICE, BEHAVIOR_CLASSES, BEHAVIOR_LIMITATIONS
 from azazel_edge_ai.mio_live_auxiliary import binding_matches_same_envelope, edge_observation_for_display
 
 _STATUSES = frozenset(('starting queued disabled missing_token invalid_configuration unavailable timeout '
@@ -538,3 +540,57 @@ def operator_mio_payload(payload, *, now=None):
         'claim_status': 'reported_unverified', 'trust': 'unverified_advisory_only', **bound, **refs,
         'source_freshness': freshness}
     return output
+
+
+def sentinel_knowledge_advisory(raw_mio, displayed_mio, *, now=None):
+    """Bundle-only projection; never performs I/O. Require the sanitized same-event binding."""
+    result = {'source': 'knowledge-node', 'authority': 'advisory_only', 'status': 'disabled'}
+    if os.environ.get('AZAZEL_SENTINEL_KNOWLEDGE_ENABLED') != '1':
+        return result
+    if not isinstance(raw_mio, dict) or not isinstance(displayed_mio, dict):
+        return {**result, 'status': 'unobserved'}
+    receipt = displayed_mio.get('knowledge_analysis')
+    if not isinstance(receipt, dict):
+        return {**result, 'status': 'unobserved'}
+    status = receipt.get('status')
+    if status != 'projected':
+        return {**result, 'status': status if isinstance(status, str) and status in _STATUSES else 'unavailable'}
+    if receipt.get('is_current') is not True:
+        status = 'rejected' if displayed_mio.get('is_current') is True else 'stale'
+        return {**result, 'status': status}
+    original = raw_mio.get('knowledge_analysis')
+    if not isinstance(original, dict) or not isinstance(original.get('projection'), dict):
+        return {**result, 'status': 'malformed'}
+    summary = original['projection'].get('sentinel_context')
+    if summary is None:  # A pre-#346 agent can provide source refs but no match count.
+        return {**result, 'status': 'unobserved'}
+    if not isinstance(summary, dict) or summary.get('status') != 'reported':
+        return {**result, 'status': 'malformed'}
+    count, behavior = summary.get('match_count'), summary.get('behavior_class')
+    if (type(count) is not int or not 0 <= count <= 32
+            or 'behavior_class' not in summary or (behavior is not None and behavior not in BEHAVIOR_CLASSES)):
+        return {**result, 'status': 'malformed'}
+    retrieved = original.get('retrieved_at')
+    clock = time.time() if now is None else now
+    if not _finite_bounded_number(retrieved, minimum=0, maximum=clock):
+        return {**result, 'status': 'malformed'}
+    try:
+        completed_at = datetime.fromisoformat(displayed_mio['completed_at'].replace('Z', '+00:00'))
+        if completed_at.utcoffset() is None:
+            return {**result, 'status': 'malformed'}
+        completed = completed_at.timestamp()
+    except (AttributeError, KeyError, OverflowError, TypeError, ValueError):
+        return {**result, 'status': 'malformed'}
+    ttl = displayed_mio.get('max_age_seconds')
+    if not _finite_bounded_number(ttl, minimum=.1, maximum=10) or round(retrieved, 6) < completed:
+        return {**result, 'status': 'malformed'}
+    expires = min(retrieved + 10, completed + ttl)
+    if expires <= clock:
+        return {**result, 'status': 'stale'}
+    fields = (displayed_mio.get('source_context') or {}).get('fields') or {}
+    stamp = fields.get('ts') or {}
+    return {**result, 'status': 'reported', 'match_count': count, 'behavior_class': behavior,
+            'advisory_notice': ADVISORY_NOTICE, 'limitations': list(BEHAVIOR_LIMITATIONS) if behavior else [],
+            'source_groups': receipt['source_groups'], 'retrieved_at': retrieved, 'expires_at': expires,
+            'observed_at': stamp.get('value') if stamp.get('status') == 'observed' else None,
+            'trace_id': receipt['source_trace_id']}

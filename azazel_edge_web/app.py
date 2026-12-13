@@ -39,7 +39,7 @@ from typing import Dict, Any, Optional, Iterator, Tuple, List
 from urllib.request import Request, urlopen
 from urllib.parse import quote
 
-from azazel_edge_web.knowledge_receipt import operator_mio_payload
+from azazel_edge_web.knowledge_receipt import operator_mio_payload, sentinel_knowledge_advisory
 
 from azazel_edge_web.io_helpers import (
     _append_jsonl,
@@ -6387,6 +6387,7 @@ def api_dashboard_bundle():
                 "activity": activity,
                 "decision_focus": decision_focus,
                 "decision_traces": decision_traces,
+                "knowledge_advisory": sentinel_knowledge_advisory(state.get("mio_auxiliary"), state_payload.get("mio_auxiliary")),
                 "state": state_payload,
                 "topolite_seed_mode": topolite_response,
                 "mattermost": mattermost,
