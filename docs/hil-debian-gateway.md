@@ -126,7 +126,7 @@ Rendering does not apply or enable these settings. The Edge Core package
 continues to contain the same binary and Redirect Policy file. Gateway
 configuration is an explicit owner operation.
 
-Build the 0.2.2 package on the deployment architecture and request its
+Build the 0.2.3 package on the deployment architecture and request its
 gateway manifest capability explicitly.
 
 ```sh
