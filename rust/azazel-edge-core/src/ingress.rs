@@ -469,6 +469,23 @@ impl IngressReader {
         self.skipping = partial;
     }
 
+    /// Move a bound reader from a drained, sealed segment to the next one,
+    /// read from its start. Bytes of the sealed segment that were not read
+    /// (only a final partial line can remain) are counted as lost, like a
+    /// replacement.
+    pub fn follow_rotation(&mut self, next: &fs::Metadata) {
+        let unread = self.last_len.saturating_sub(self.offset);
+        if unread > 0 || self.skipping {
+            self.pending.file_replacements += 1;
+            self.pending.unread_bytes_lost += unread;
+            self.cumulative_resets += 1;
+        }
+        self.inode = Some((next.dev(), next.ino()));
+        self.offset = 0;
+        self.last_len = 0;
+        self.skipping = false;
+    }
+
     pub fn enable_finite(&mut self, session: &str, metadata: Option<&fs::Metadata>) {
         let identity = metadata.map(|m| (m.dev(), m.ino()));
         self.finite = Some(FiniteIngress {
@@ -1105,6 +1122,63 @@ mod tests {
             });
         }
         seen
+    }
+
+    #[test]
+    fn bound_reader_follows_a_sealed_rotation_without_loss_or_duplication() {
+        let live = temp_path("rotate-live");
+        let sealed = temp_path("rotate-sealed");
+        write_lines(&live, &[line("alert", 1)]);
+        let metadata = fs::metadata(&live).unwrap();
+        let mut reader = IngressReader::new(metadata.len(), open_limits());
+        reader.bind_source(&metadata, false);
+        // The writer keeps its handle on the old file across the rename, as
+        // Suricata does until its reopen.
+        let mut old = fs::OpenOptions::new().append(true).open(&live).unwrap();
+        old.write_all(line("alert", 2).as_bytes()).unwrap();
+        assert_eq!(alerts_seen(&live, &mut reader, 1), [2]);
+        old.write_all(line("alert", 3).as_bytes()).unwrap();
+        fs::rename(&live, &sealed).unwrap();
+        write_bytes(&live, b"");
+        // Another file at the bound path changes nothing.
+        let report = reader.poll(&live, Instant::now(), |_| panic!("read another file"));
+        assert_eq!(report.stop, Some(PollStop::NoFile));
+        old.write_all(line("alert", 4).as_bytes()).unwrap();
+        drop(old);
+        write_lines(&live, &[line("alert", 5)]);
+        let sealed_len = fs::metadata(&sealed).unwrap().len();
+        assert_eq!(alerts_seen(&sealed, &mut reader, 1), [3, 4]);
+        assert_eq!(reader.offset, sealed_len);
+        reader.follow_rotation(&fs::metadata(&live).unwrap());
+        write_lines(&live, &[line("alert", 6)]);
+        assert_eq!(alerts_seen(&live, &mut reader, 1), [5, 6]);
+        assert_eq!(reader.pending.file_replacements, 0);
+        assert_eq!(reader.pending.unread_bytes_lost, 0);
+        // The sealed file is no longer the bound source.
+        let report = reader.poll(&sealed, Instant::now(), |_| panic!("read the sealed file"));
+        assert_eq!(report.stop, Some(PollStop::NoFile));
+        let _ = fs::remove_file(&live);
+        let _ = fs::remove_file(&sealed);
+    }
+
+    #[test]
+    fn an_undrained_sealed_tail_is_counted_as_lost() {
+        let live = temp_path("rotate-tail-live");
+        let next = temp_path("rotate-tail-next");
+        write_bytes(&live, b"");
+        let metadata = fs::metadata(&live).unwrap();
+        let mut reader = IngressReader::new(0, open_limits());
+        reader.bind_source(&metadata, false);
+        write_bytes(&live, line("alert", 1).as_bytes());
+        let tail = b"{\"event_type\":\"alert\"";
+        write_bytes(&live, tail);
+        assert_eq!(alerts_seen(&live, &mut reader, 1), [1]);
+        write_bytes(&next, b"");
+        reader.follow_rotation(&fs::metadata(&next).unwrap());
+        assert_eq!(reader.pending.file_replacements, 1);
+        assert_eq!(reader.pending.unread_bytes_lost, tail.len() as u64);
+        let _ = fs::remove_file(&live);
+        let _ = fs::remove_file(&next);
     }
 
     #[test]

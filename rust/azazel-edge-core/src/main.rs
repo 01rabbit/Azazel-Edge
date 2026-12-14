@@ -2520,21 +2520,60 @@ fn run_gateway_core(mut cfg: Config) -> std::io::Result<()> {
         cfg.undelivered_spool_cap_bytes,
     );
     let mut reporter = ForwardReporter::new();
+    let mut draining: Option<(std::path::PathBuf, u64, std::fs::Metadata)> = None;
 
     // Gateway observation never enters the legacy release-maintenance path.
     let result = loop {
         if stop_signal::requested() {
             break Ok(());
         }
-        if let Err(error) = source.current_file() {
-            break Err(error);
+        let step = match source.step() {
+            Ok(step) => step,
+            Err(error) => break Err(error),
+        };
+        let mut rotating = None;
+        match step {
+            gateway::Step::Current => {}
+            gateway::Step::Rotating { sealed } => rotating = Some(sealed),
+            gateway::Step::Sealed { .. } if draining.is_some() => {
+                break Err(std::io::Error::other(
+                    "gateway segment sealed before the previous one was drained",
+                ));
+            }
+            gateway::Step::Sealed { sealed, len, next } => match next.metadata() {
+                Ok(next) => draining = Some((sealed, len, next)),
+                Err(error) => break Err(error),
+            },
         }
-        let report = ingress.poll(&source.eve, Instant::now(), |value| {
+        let mut admit = |value: &serde_json::Value| {
             if value["in_iface"] == "br0" {
                 process_value(&cfg, value);
             }
-        });
-        if report.stop == Some(ingress::PollStop::NoFile) {
+        };
+        let report = if let Some((sealed, len, next)) = &draining {
+            let report = ingress.poll(sealed, Instant::now(), &mut admit);
+            if matches!(
+                report.stop,
+                Some(ingress::PollStop::CaughtUp | ingress::PollStop::PartialLine)
+            ) && (ingress.offset >= *len || report.stop == Some(ingress::PollStop::PartialLine))
+            {
+                ingress.follow_rotation(next);
+                draining = None;
+            }
+            report
+        } else if let Some(sealed) = &rotating {
+            // Until the rename lands the bound file is still at eve.json; a
+            // poll of a path that holds another file changes nothing.
+            let report = ingress.poll(sealed, Instant::now(), &mut admit);
+            if report.stop == Some(ingress::PollStop::NoFile) {
+                ingress.poll(&source.eve, Instant::now(), &mut admit)
+            } else {
+                report
+            }
+        } else {
+            ingress.poll(&source.eve, Instant::now(), &mut admit)
+        };
+        if report.stop == Some(ingress::PollStop::NoFile) && rotating.is_none() {
             break Err(std::io::Error::other("gateway bound source changed"));
         }
         for record in ingress.audit_records(Instant::now(), now_epoch()) {
