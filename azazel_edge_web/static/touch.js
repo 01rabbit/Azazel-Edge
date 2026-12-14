@@ -319,6 +319,7 @@
         // Defensive State: the arbiter's selected action from the decision record.
         var decision = obj(focus.decision);
         var defAction = focus.available === true ? str(decision.action).toUpperCase() : '';
+        if (defensiveTone(defAction) === 'unknown') defAction = '';
         var def = {
             value: defAction || '—',
             tone: staleTone(defAction ? defensiveTone(defAction) : 'unknown', stale),

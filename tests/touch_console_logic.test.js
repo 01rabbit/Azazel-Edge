@@ -152,6 +152,14 @@ v = T.deriveView({ bundle: noDecision, nowSec: now });
 eq(v.defensive.value, '—', 'no record -> em dash');
 eq(v.defensive.tone, 'unknown', 'no record -> unknown');
 
+for (const invalid of ['PASSIVE', 'CRITICAL', 'unrecognized']) {
+    const input = bundle();
+    input.decision_focus.decision.action = invalid;
+    const state = T.deriveView({ bundle: input, nowSec: now }).defensive;
+    eq(state.value, '—', 'noncanonical value stays unavailable');
+    eq(state.available, false, 'noncanonical value is not an available Defensive State');
+}
+
 const p0 = bundle();
 p0.summary.command_strip.direct_critical_count = 3;
 eq(T.deriveView({ bundle: p0, nowSec: now }).p0.tone, 'crit', 'p0 present crit');
