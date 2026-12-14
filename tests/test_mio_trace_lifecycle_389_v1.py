@@ -326,18 +326,18 @@ _PORT_SELF = {
     SHIPPED_CONFIG,
 }
 _PORT_NEEDLES = (
-    b"mio_trace_audit.json", b"trace_recorder", b"mio.trace_export", b"mio import trace_export", b"provision_mio_trace_audit_key",
+    b"mio.governed_trace", b"mio_trace_audit.json", b"trace_recorder", b"mio.trace_export", b"mio import trace_export", b"provision_mio_trace_audit_key",
     b"mio-trace-audit.key", b"azazel-mio-trace-export", b"TraceAuditSink", b"open_trace_audit", b"record_cycle",
 )
 
 
-def test_shipped_config_is_disabled_and_nothing_starts_the_port():
+def test_shipped_config_is_disabled_and_only_governed_worker_can_start_the_port():
     config = load_trace_audit_config(str(SHIPPED_CONFIG))
     assert config.enabled is False
     assert open_trace_audit(config) is None
-    # Nothing in the repository (except the port itself, the M.I.O. package,
-    # docs and tests) names the config, the port, the sink or the key: no
-    # unit, installer step, packaging or service reads or writes them.
+    # Only the governed model worker may call the runtime adapter. The
+    # installer, service units, and deterministic paths must remain independent.
+    worker = ROOT / "py" / "azazel_edge_ai" / "agent.py"
     skip_dirs = {ROOT / ".git", ROOT / ".pytest_cache", ROOT / "docs", ROOT / "tests", ROOT / "py" / "azazel_edge" / "mio", ROOT / "rust" / "azazel-edge-core" / "target"}
     checked = 0
     for dirpath, dirnames, filenames in os.walk(ROOT):
@@ -349,6 +349,8 @@ def test_shipped_config_is_disabled_and_nothing_starts_the_port():
             data = path.read_bytes()
             checked += 1
             for needle in _PORT_NEEDLES:
+                if path == worker and needle == b"mio.governed_trace":
+                    continue
                 assert needle not in data, (str(path.relative_to(ROOT)), needle)
     assert checked > 100
 
