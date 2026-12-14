@@ -414,6 +414,15 @@ def test_lifecycle_refs_must_be_in_current_context():
     assert result.errors == ("lifecycle_ref_outside_context:h1:ev:auth:998",)
 
 
+@pytest.mark.parametrize(("new", "status"), [(True, "active"), (True, "proposed"), (False, "active"), (False, "proposed"), (False, "strengthened")])
+def test_each_new_citation_is_checked_before_accepting_an_update(new, status):
+    prior = () if new else (h("proposed"),)
+    updated = h(status, supporting_evidence_refs=["ev:auth:11"], contradicting_evidence_refs=["ev:auth:998"])
+    result = apply_hypothesis_update(prior, [updated], allowed_refs={"ev:auth:11"})
+    assert result.errors == ("lifecycle_ref_outside_context:h1:ev:auth:998",)
+    assert result.hypotheses == prior and result.audit == ()
+
+
 def test_loop_rejects_strengthened_without_supporting_evidence():
     update = [dict(H_ATTACK, status="strengthened", supporting_evidence_refs=[]), dict(H_BENIGN)]
     outcome = BoundedReasoningLoop(model=scripted_model(update), broker=FakeBroker()).run(frame=frame(), playbook=PLAYBOOK, cycle_id="c1")

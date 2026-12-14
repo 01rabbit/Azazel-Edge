@@ -330,6 +330,32 @@ class OutcomeTelemetryCollectorTests(unittest.TestCase):
         self.assertRegex(json.loads(queue.offer.call_args.args[0])["actor_key"], r"^session-[a-f0-9]{24}$")
         self.assertFalse(offer_observed_window(queue, bound, outcome, **keys))
 
+    def test_local_interpretation_cannot_change_knowledge_reaction(self) -> None:
+        import json
+        from dataclasses import replace
+        from unittest.mock import Mock
+        from azazel_edge.outcome.adapter import from_rust_event
+        from azazel_edge.outcome.reaction_export import offer_observed_window
+
+        event = rust_event(ts="1970-01-01T00:16:40Z", trace="reaction-boundary")
+        event["normalized"]["flow_id"] = 12345
+        event["enforcement"]["metadata"]["apply_confirmed_epoch"] = 999.5
+        receipt = from_rust_event(event).execution
+        collector = self._collector()
+        self.assertTrue(collector.observe_event(event, observed_epoch=1000))
+        outcome, = collector.finalize_due(epoch=1004)
+        queue = Mock()
+        self.assertTrue(offer_observed_window(queue, receipt, outcome, edge_id="edge1"))
+        original = queue.offer.call_args.args[0]
+        interpretation = replace(
+            outcome, assessment=OutcomeAssessment.EFFECTIVE, causal_support=CausalSupport.SUPPORTED,
+            adversary_response={"reaction": "disengaged", "hypothesis": "unverified intent"},
+        )
+        self.assertTrue(offer_observed_window(queue, receipt, interpretation, edge_id="edge1"))
+        self.assertEqual(queue.offer.call_args.args[0], original)
+        self.assertEqual(json.loads(original)["reaction"], "unknown")
+        self.assertIn(outcome.outcome_id, json.loads(original)["evidence_refs"])
+
     def test_delivery_requires_committed_observation_if_journal_is_present(self) -> None:
         from unittest.mock import Mock
 
