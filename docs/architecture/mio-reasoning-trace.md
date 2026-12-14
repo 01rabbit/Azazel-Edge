@@ -185,7 +185,7 @@ stricter checks in addition:
 
 ### Port for a service (off by default)
 
-`trace_recorder.py` provides the recorder used by the opt-in governed worker.
+`trace_recorder.py` exposes the recorder to offline callers. The product worker uses the same implementation from the installed audit package.
 
 - `load_trace_audit_config(path)` reads `mio.trace_audit_config.v1` JSON
   (`enabled`, `path`, `key_file`, `max_file_bytes`, `max_files`; unknown
@@ -375,14 +375,7 @@ is a built-in key, and the version only when it equals the built-in version.
 No digest is used there because the handoff has no key and the value may be
 low-entropy.
 
-## Not in scope
-
-Running the cognitive core and the recorder in a service (#385), with the unit
-that would create the sink directory and hand over the key
-(`LoadCredential=`), and #372/#374 consumers. These need a service owner and,
-for any systemd/installer change, explicit approval.
-
-### Governed model worker
+## Governed model worker
 
 The authorized live model worker reads `/etc/azazel-edge/mio_trace_audit.json`
 on first use. The shipped configuration keeps recording disabled. With recording
@@ -397,3 +390,7 @@ and other writes. Preserve the sibling `.epoch.sqlite3` counter with the audit
 store across restarts. It reserves a new coordinator epoch on each worker start.
 Rotation operates on the JSONL files. Configuration changes take effect at the
 next worker restart.
+
+
+Provisioning the deployed worker’s audit directory and key, selecting retention,
+and verifying operational exports on that deployment remain part of #385/#389.

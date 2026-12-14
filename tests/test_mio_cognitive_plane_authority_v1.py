@@ -37,7 +37,12 @@ DEFENSIVE_ACTIONS = frozenset({"observe", "notify", "throttle", "redirect", "iso
 MIO_IMPORTERS = frozenset({"bin/azazel-mio-shadow-replay", "bin/azazel-mio-evaluate", "bin/azazel-mio-trace-export"})
 
 # What the cognitive core may import from this repository.
-MIO_ALLOWED_INTERNAL = frozenset({"azazel_edge.ai_governance"})
+MIO_ALLOWED_INTERNAL = frozenset({
+    "azazel_edge.ai_governance", "azazel_edge.audit.mio_material",
+    "azazel_edge.audit.governed_mio_trace",
+    "azazel_edge.audit.mio_trace_audit", "azazel_edge.audit.mio_trace_recorder",
+    "azazel_edge.audit.mio_id_grammar", "azazel_edge.audit.mio_redaction",
+})
 # Standard-library modules that start processes, open sockets or load native code.
 MIO_FORBIDDEN_MODULES = frozenset(
     {"subprocess", "socket", "ctypes", "multiprocessing", "pty", "asyncio", "http", "ssl", "shlex", "pexpect", "docker"}

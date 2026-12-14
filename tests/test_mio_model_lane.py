@@ -521,7 +521,7 @@ def test_shared_core_transport_compiles_task_schema_and_rejects_invalid_model_re
     from azazel_edge_ai import agent
 
     import json
-    from azazel_edge.mio import governed_trace
+    from azazel_edge.audit import governed_mio_trace as governed_trace
     from azazel_edge_ai.mio_model_lane import MioModelFailure
 
     path = tmp_path / "trace.jsonl"
@@ -646,7 +646,7 @@ def test_valid_fake_transport_runs_full_shared_core_and_lane_preserves_validatio
     import json
     from azazel_edge_ai import agent
 
-    from azazel_edge.mio import governed_trace
+    from azazel_edge.audit import governed_mio_trace as governed_trace
     from azazel_edge.mio.trace_export import export_incident
 
     path = tmp_path / "reasoning.jsonl"

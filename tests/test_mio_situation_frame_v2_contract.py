@@ -466,9 +466,10 @@ def test_frame_modules_read_no_environment_and_import_no_authority():
     # contracts imports the shared id grammar, which imports the redaction
     # token rules; both are held to the same rule.
     allowed = {"__future__", "collections", "dataclasses", "datetime", "enum", "hashlib", "ipaddress", "json", "re", "typing", "unicodedata",
-               "contracts", "id_grammar", "redaction"}
-    for name in ("contracts.py", "frame_builder.py", "id_grammar.py", "redaction.py"):
-        source = (ROOT / "py" / "azazel_edge" / "mio" / name).read_text(encoding="utf-8")
+               "contracts", "id_grammar", "mio_redaction"}
+    for package, name in (("mio", "contracts.py"), ("mio", "frame_builder.py"),
+                          ("audit", "mio_id_grammar.py"), ("audit", "mio_redaction.py")):
+        source = (ROOT / "py" / "azazel_edge" / package / name).read_text(encoding="utf-8")
         for node in ast.walk(ast.parse(source)):
             if isinstance(node, ast.Import):
                 assert {a.name.split(".")[0] for a in node.names} <= allowed, (name, ast.dump(node))

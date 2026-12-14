@@ -494,7 +494,7 @@ def test_deterministic_modules_do_not_import_trace_audit_or_redaction():
 
 
 def test_trace_audit_imports_no_authority_or_env():
-    src = (ROOT / "py" / "azazel_edge" / "mio" / "trace_audit.py").read_text(encoding="utf-8")
+    src = (ROOT / "py" / "azazel_edge" / "audit" / "mio_trace_audit.py").read_text(encoding="utf-8")
     names = _imports(src)
     assert not {n for n in names if any(w in n for w in ("arbiter", "enforce", "deception", "control_plane"))}
     assert "os.environ" not in src and "getenv" not in src
