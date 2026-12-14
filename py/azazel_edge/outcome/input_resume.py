@@ -203,6 +203,7 @@ def run_live_resumable(
     authentication_policy=None,
     terminal_stop_registration=None,
     stop_requested=None,
+    reaction_sink=None,
 ):
     if stop_requested is not None and (
         not callable(stop_requested) or authentication_policy is None
@@ -270,6 +271,7 @@ def run_live_resumable(
                 interface=interface,
                 sample_interval_seconds=sample_interval_seconds,
                 persistence=journal,
+                **({"reaction_sink": reaction_sink} if reaction_sink else {}),
             )
             live_floor = time.time()
             last_wall = live_floor

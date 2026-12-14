@@ -11,10 +11,10 @@ from collections import deque
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Mapping, Protocol, Sequence
+from typing import Any, Callable, Mapping, Protocol, Sequence
 
 from .adapter import from_rust_event
-from .contracts import CausalSupport, EffectObjective, ExecutionStatus, OutcomeAssessment, OutcomeRecord
+from .contracts import ActionExecutionReceipt, CausalSupport, EffectObjective, ExecutionStatus, OutcomeAssessment, OutcomeRecord
 from .outcome_identity import OutcomeIdentityLedger
 from .observer import DEFAULT_INPUT, DEFAULT_MAX_OUTPUT_BYTES, append_jsonl
 from .release_evidence import ReleaseEvidenceStatus, from_rust_release_event
@@ -245,6 +245,7 @@ class _PendingObservation:
     pre_start_epoch: float
     planned_end_epoch: float
     effective_end_epoch: float
+    reaction_receipt: ActionExecutionReceipt | None = None
     reaction_session_key: str = ""
     provider_completed_at: str = ""
     trigger_activity_ref: str = ""
@@ -291,6 +292,7 @@ class OutcomeTelemetryCollector:
         max_seen_executions: int = DEFAULT_MAX_SEEN_EXECUTIONS,
         identity_ledger: OutcomeIdentityLedger | None = None,
         persistence: OutcomePersistence | None = None,
+        reaction_sink: Callable[[ActionExecutionReceipt, OutcomeRecord], bool] | None = None,
     ) -> None:
         if not _valid_interface(interface):
             raise ValueError("invalid telemetry interface")
@@ -302,6 +304,7 @@ class OutcomeTelemetryCollector:
             raise ValueError("collector buffer is shorter than policy observation window")
         if min(max_samples, max_activity_events, max_pending, max_seen_executions) <= 0:
             raise ValueError("collector capacity bounds must be positive")
+        self.reaction_sink = reaction_sink
         self.source = source
         self.policy = policy
         self.interface = interface
@@ -393,6 +396,7 @@ class OutcomeTelemetryCollector:
             pre_start_epoch=max(0.0, now - pre_seconds),
             planned_end_epoch=now + post_seconds,
             effective_end_epoch=now + post_seconds,
+            reaction_receipt=execution if self.reaction_sink else None,
             reaction_session_key=execution.applied_parameters.get("reaction_session_key", ""),
             provider_completed_at=execution.completed_at,
             trigger_activity_ref=trigger_activity.evidence_ref if trigger_activity else "",
@@ -411,15 +415,13 @@ class OutcomeTelemetryCollector:
         if not math.isfinite(now) or now < 0.0:
             return ()
         due = [key for key, pending in self.pending.items() if pending.effective_end_epoch <= now]
-        records = [self._build_outcome(self.pending.pop(key), now) for key in due]
-        self._prune(now)
-        if self.persistence is None:
-            return tuple(records)
+        pending = [self.pending.pop(key) for key in due]
         committed = []
-        for record in records:
+        for item in pending:
+            record = self._build_outcome(item, now)
             try:
-                if self.persistence.commit_outcome(record):
-                    committed.append(record)
+                if self.persistence is not None and not self.persistence.commit_outcome(record):
+                    continue
             except OSError:
                 self.persistence_errors += 1
                 try:
@@ -427,6 +429,11 @@ class OutcomeTelemetryCollector:
                         execution_id=record.execution_id, objective_id=record.objective_id)
                 except OSError:
                     pass  # Poisoned journal never retries I/O; restart resolves retained begins.
+                continue
+            committed.append(record)
+            if self.reaction_sink is not None and item.reaction_receipt is not None:
+                self.reaction_sink(item.reaction_receipt, record)
+        self._prune(now)
         return tuple(committed)
 
     def invalidate_pending_windows(self) -> None:
@@ -779,6 +786,7 @@ def run_live(
     input_max_records: int = 8192,
     authentication_policy: Path | None = None,
     stop_requested=None,
+    reaction_sink=None,
 ) -> None:
     """Foreground live-only collector. Historical procfs reconstruction is forbidden."""
     if stop_requested is not None and (
@@ -797,6 +805,7 @@ def run_live(
             journal_max_bytes=journal_max_bytes,journal_max_identities=journal_max_identities,
             input_max_bytes=input_max_bytes,input_max_records=input_max_records,
             authentication_policy=authentication_policy,
+            **({"reaction_sink": reaction_sink} if reaction_sink else {}),
             **({"stop_requested": stop_requested} if stop_requested is not None else {}))
     policy = OutcomeTelemetryPolicy.from_file(policy_path)
     persistence = None
@@ -820,6 +829,7 @@ def run_live(
             interface=interface,
             sample_interval_seconds=sample_interval_seconds,
             persistence=persistence,
+            reaction_sink=reaction_sink,
         )
         next_sample = time.monotonic()
         with input_path.open("r", encoding="utf-8") as stream:
@@ -882,6 +892,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--input-max-bytes", type=int, default=16*1024*1024)
     parser.add_argument("--input-max-records", type=int, default=8192)
     parser.add_argument("--input-auth-policy", type=Path, help="Explicit v3 public trust policy; requires separate offline witness")
+    parser.add_argument("--knowledge-host", help="HTTPS receiver host with optional port")
+    parser.add_argument("--knowledge-token-file", type=Path)
+    parser.add_argument("--knowledge-edge-id")
     args = parser.parse_args(argv)
     if args.input_auth_policy is not None and not args.journal_resume_input:
         parser.error("--input-auth-policy requires --journal-resume-input")
@@ -891,20 +904,23 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("journal directory requires explicit scope and trusted boot identity")
     if args.journal_directory is None and (args.journal_scope or args.journal_boot_id or args.journal_initialize):
         parser.error("journal arguments require --journal-directory")
-    run_live(
-        input_path=Path(args.input),
-        output_path=Path(args.output),
-        policy_path=Path(args.policy),
-        interface=args.interface,
-        poll_seconds=args.poll_seconds,
-        sample_interval_seconds=args.sample_interval_seconds,
-        max_output_bytes=args.max_output_bytes,
-        journal_directory=args.journal_directory, journal_scope=args.journal_scope,
-        journal_boot_id=args.journal_boot_id, initialize_journal=args.journal_initialize,
-        journal_max_bytes=args.journal_max_bytes, journal_max_identities=args.journal_max_identities,
-        resume_input=args.journal_resume_input,input_max_bytes=args.input_max_bytes,input_max_records=args.input_max_records,
-        authentication_policy=args.input_auth_policy,
-    )
+    from .reaction_export import service_reaction_sink
+    with service_reaction_sink(args.knowledge_host, args.knowledge_token_file, args.knowledge_edge_id) as sink:
+        run_live(
+            input_path=Path(args.input),
+            output_path=Path(args.output),
+            policy_path=Path(args.policy),
+            interface=args.interface,
+            poll_seconds=args.poll_seconds,
+            sample_interval_seconds=args.sample_interval_seconds,
+            max_output_bytes=args.max_output_bytes,
+            journal_directory=args.journal_directory, journal_scope=args.journal_scope,
+            journal_boot_id=args.journal_boot_id, initialize_journal=args.journal_initialize,
+            journal_max_bytes=args.journal_max_bytes, journal_max_identities=args.journal_max_identities,
+            resume_input=args.journal_resume_input,input_max_bytes=args.input_max_bytes,input_max_records=args.input_max_records,
+            authentication_policy=args.input_auth_policy,
+            **({"reaction_sink": sink} if sink else {}),
+        )
     return 0
 
 

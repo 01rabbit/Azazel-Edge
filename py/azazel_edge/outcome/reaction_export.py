@@ -2,7 +2,15 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from datetime import datetime
+from functools import partial
+from urllib.parse import urlsplit
+from pathlib import Path
+import os
+import signal
+import stat
+import logging
 import json
 import math
 import re
@@ -56,3 +64,38 @@ def offer_observed_window(
     }
     line = json.dumps(record, separators=(",", ":")).encode() + b"\n"
     return delivery.offer(line)
+
+
+@contextmanager
+def service_reaction_sink(host: str | None, token_file: Path | None, edge_id: str | None):
+    """Own the optional worker for one foreground collector invocation."""
+    if host is None and token_file is None and edge_id is None:
+        yield None
+        return
+    if not host or not token_file or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", edge_id or ""):
+        raise ValueError("reaction delivery requires a host, private token file and Edge ID")
+    with os.fdopen(os.open(token_file, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077:
+            raise ValueError("reaction token must be a private regular file")
+        token = stream.read(4097).rstrip(b"\r\n")
+    if not re.fullmatch(rb"[!-~]{1,4095}", token):
+        raise ValueError("invalid reaction token")
+    endpoint = urlsplit("https://" + host)
+    if not endpoint.hostname or endpoint.username is not None or endpoint.path or endpoint.query or endpoint.fragment:
+        raise ValueError("reaction endpoint requires a host and optional port")
+    if endpoint.port == 0:
+        raise ValueError("invalid reaction endpoint port")
+    delivery = ReactionDelivery(host, token.decode("ascii"))
+
+    def terminate(signum, frame):
+        raise SystemExit(0)
+
+    previous = signal.signal(signal.SIGTERM, terminate)
+    try:
+        delivery.start()
+        yield partial(offer_observed_window, delivery, edge_id=edge_id)
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+        stopped = delivery.stop()
+        logging.getLogger(__name__).info("reaction delivery stopped=%s counts=%s", stopped, delivery.stats())
