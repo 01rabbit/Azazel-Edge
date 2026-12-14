@@ -470,7 +470,8 @@ impl Drop for ReadyProof {
 
 /// A rotation the source has started and Suricata has not yet taken up.
 struct Rotation {
-    old: (u64, u64),
+    // Pin the inode until the sealed pathname has been verified.
+    old_file: File,
     started: Instant,
 }
 
@@ -497,11 +498,16 @@ fn begin_rotation(
         return Err(refused("gateway sealed segment already exists"));
     }
     let eve = directory.join("eve.json");
+    let old_file = open_regular(&eve)?;
+    let metadata = old_file.metadata()?;
+    if (metadata.dev(), metadata.ino()) != (capture.dev, capture.ino) {
+        return Err(refused("gateway live segment changed"));
+    }
     fs::rename(&eve, &sealed)?;
     write_new(&eve, &[])?;
     let next = open_regular(&eve)?.metadata()?;
     let rotation = Rotation {
-        old: (capture.dev, capture.ino),
+        old_file,
         started: now,
     };
     (capture.dev, capture.ino) = (next.dev(), next.ino());
@@ -519,20 +525,22 @@ fn finish_rotation(
     held: &[(u64, u64)],
     now: Instant,
 ) -> io::Result<bool> {
-    if !held.contains(&(capture.dev, capture.ino)) || held.contains(&rotation.old) {
+    let metadata = rotation.old_file.metadata()?;
+    let old = (metadata.dev(), metadata.ino());
+    if !held.contains(&(capture.dev, capture.ino)) || held.contains(&old) {
         if now.saturating_duration_since(rotation.started) >= ROTATION_DEADLINE {
             return Err(refused("gateway EVE rotation was not taken up"));
         }
         return Ok(false);
     }
     let sealed = open_regular(&sealed_path(directory, capture.segment))?.metadata()?;
-    if (sealed.dev(), sealed.ino()) != rotation.old {
+    if (sealed.dev(), sealed.ino()) != old {
         return Err(refused("gateway sealed segment changed"));
     }
     capture.previous = Some(Sealed {
         segment: capture.segment,
-        dev: rotation.old.0,
-        ino: rotation.old.1,
+        dev: old.0,
+        ino: old.1,
         len: sealed.len(),
     });
     capture.segment = capture
