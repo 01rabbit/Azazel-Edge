@@ -108,3 +108,15 @@ def test_completion_time_requires_successful_provider_readback_timestamp():
     assert from_rust_event(event).execution.completed_at == "2026-08-26T00:00:00.250000+00:00"
     event["enforcement"]["mode"] = "dry_run"
     assert from_rust_event(event).execution.completed_at == ""
+
+
+def test_reaction_session_does_not_join_distinct_executions_or_accept_invalid_flow_ids():
+    event = rust_event()
+    for flow_id in (None, False, 0, -1, "10", 1.5, 2**64):
+        event["normalized"]["flow_id"] = flow_id
+        assert "reaction_session_key" not in from_rust_event(event).execution.applied_parameters
+    event["normalized"]["flow_id"] = 2**64 - 1
+    first = from_rust_event(event).execution.applied_parameters["reaction_session_key"]
+    assert from_rust_event(event).execution.applied_parameters["reaction_session_key"] == first
+    event["enforcement"]["trace_id"] = "another-trace"
+    assert from_rust_event(event).execution.applied_parameters["reaction_session_key"] != first

@@ -35,3 +35,11 @@ counts and compare decision latency before, during and after receiver
 unavailability. The decision path must never wait for HTTP. The receiver
 regression in Knowledge PR #143 covers backlog validation and duplicate
 storage. Sender outage and CF-20 measurements remain open.
+
+When the triggering EVE alert carries a positive unsigned 64-bit flow_id,
+the normalized Rust event retains it locally. The adapter derives the outgoing
+session key from the flow ID and the execution ID. Its scope is one execution
+on one observed flow. The finalized G3 window and the execution receipt must
+agree on the key. The reaction payload contains the derived key. Source-IP
+activity counts can still include other flows, so classification remains
+unknown. Legacy records without a flow ID require an explicit session binding.

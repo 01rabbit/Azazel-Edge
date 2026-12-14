@@ -264,6 +264,11 @@ def from_rust_event(event: Mapping[str, Any]) -> ShadowRecordBundle:
     mechanism_status = _mechanism_status(status, action)
     scope = _scope(event, action, command_plan)
     provider_summary = _provider_execution_summary(enforcement)
+    flow_id = normalized.get("flow_id")
+    if status is ExecutionStatus.APPLIED and type(flow_id) is int and 0 < flow_id < 2**64:
+        # Scope the sensor flow to this execution. Reused flow IDs from another
+        # execution must never merge two observation windows at the receiver.
+        provider_summary["reaction_session_key"] = _stable_id("session", execution_id, flow_id)
     release_ref, expires_at = _release_fields(enforcement, status, rollback_plan)
 
     provider = str(event.get("pipeline") or RUST_PROVIDER)

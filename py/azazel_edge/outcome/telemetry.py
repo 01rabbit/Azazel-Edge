@@ -245,6 +245,7 @@ class _PendingObservation:
     pre_start_epoch: float
     planned_end_epoch: float
     effective_end_epoch: float
+    reaction_session_key: str = ""
     provider_completed_at: str = ""
     trigger_activity_ref: str = ""
     release_ref: str = ""
@@ -392,6 +393,7 @@ class OutcomeTelemetryCollector:
             pre_start_epoch=max(0.0, now - pre_seconds),
             planned_end_epoch=now + post_seconds,
             effective_end_epoch=now + post_seconds,
+            reaction_session_key=execution.applied_parameters.get("reaction_session_key", ""),
             provider_completed_at=execution.completed_at,
             trigger_activity_ref=trigger_activity.evidence_ref if trigger_activity else "",
             release_ref=execution.release_ref,
@@ -521,6 +523,8 @@ class OutcomeTelemetryCollector:
             "planned_end_epoch": pending.planned_end_epoch,
             "effective_end_epoch": pending.effective_end_epoch,
         }
+        if pending.reaction_session_key:
+            window["reaction_session_key"] = pending.reaction_session_key
         if pending.provider_completed_at:
             window["provider_completed_at"] = pending.provider_completed_at
         else:

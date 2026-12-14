@@ -319,6 +319,16 @@ class OutcomeTelemetryCollectorTests(unittest.TestCase):
         self.assertEqual(record["reaction_window_s"], 3)
         self.assertIn(outcome.outcome_id, record["evidence_refs"])
         self.assertNotIn("10.0.0.8", str(record))
+        self.assertFalse(offer_observed_window(queue, receipt, outcome, edge_id="edge1"))
+        event["normalized"]["flow_id"] = 12345
+        bound = from_rust_event(event).execution
+        self.assertFalse(offer_observed_window(queue, bound, outcome, edge_id="edge1"))
+        collector = self._collector()
+        self.assertTrue(collector.observe_event(event, observed_epoch=1000.0))
+        outcome, = collector.finalize_due(epoch=1003.1)
+        self.assertTrue(offer_observed_window(queue, bound, outcome, edge_id="edge1"))
+        self.assertRegex(json.loads(queue.offer.call_args.args[0])["actor_key"], r"^session-[a-f0-9]{24}$")
+        self.assertFalse(offer_observed_window(queue, bound, outcome, **keys))
 
     def test_no_policy_for_action_means_no_observation(self) -> None:
         collector = self._collector()

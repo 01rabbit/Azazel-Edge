@@ -13,10 +13,17 @@ from .contracts import ActionExecutionReceipt, ExecutionStatus, OutcomeRecord
 
 def offer_observed_window(
     delivery: ReactionDelivery, receipt: ActionExecutionReceipt, outcome: OutcomeRecord,
-    *, edge_id: str, session_key: str,
+    *, edge_id: str, session_key: str | None = None,
 ) -> bool:
-    """Caller supplies its provisioned Edge ID and opaque session key."""
-    if not all(re.fullmatch(r"[A-Za-z0-9_-]{1,64}", key) for key in (edge_id, session_key)):
+    """Use the provider-derived session key or an explicitly supplied binding."""
+    provider_key = receipt.applied_parameters.get("reaction_session_key")
+    if provider_key != outcome.observation_window.get("reaction_session_key"):
+        return False
+    if provider_key is not None and session_key is not None and provider_key != session_key:
+        return False
+    if session_key is None:
+        session_key = provider_key
+    if not all(isinstance(key, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,64}", key) for key in (edge_id, session_key)):
         return False
     if receipt.status is not ExecutionStatus.APPLIED or receipt.action_kind not in {"throttle", "redirect", "isolate"}:
         return False
