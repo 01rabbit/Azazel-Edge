@@ -475,6 +475,13 @@ struct Rotation {
     started: Instant,
 }
 
+impl Rotation {
+    fn identity(&self) -> io::Result<(u64, u64)> {
+        let metadata = self.old_file.metadata()?;
+        Ok((metadata.dev(), metadata.ino()))
+    }
+}
+
 /// Announce the rotation, move the live segment to its sealed name and put
 /// a fresh, source-owned `eve.json` in its place. Suricata keeps writing the
 /// old file until `reopen` makes it open `eve.json` again. Only the segment
@@ -525,8 +532,7 @@ fn finish_rotation(
     held: &[(u64, u64)],
     now: Instant,
 ) -> io::Result<bool> {
-    let metadata = rotation.old_file.metadata()?;
-    let old = (metadata.dev(), metadata.ino());
+    let old = rotation.identity()?;
     if !held.contains(&(capture.dev, capture.ino)) || held.contains(&old) {
         if now.saturating_duration_since(rotation.started) >= ROTATION_DEADLINE {
             return Err(refused("gateway EVE rotation was not taken up"));
@@ -582,7 +588,9 @@ fn supervise(child: &mut Child, directory: &Path, mut capture: Capture) -> io::R
             return Err(refused("gateway EVE changed or reached its bound"));
         }
         let mut files = vec![(capture.dev, capture.ino)];
-        files.extend(rotation.as_ref().map(|pending| pending.old));
+        if let Some(pending) = &rotation {
+            files.push(pending.identity()?);
+        }
         let bound = child_captures(child.id(), capture.acquisition.ifindex, &files)?;
         if ready.is_some() {
             if !bound {
