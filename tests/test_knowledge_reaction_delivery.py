@@ -41,3 +41,29 @@ def test_rejects_multiline_and_oversize_payloads():
     for line in (b"", b"{}", b"{}\n{}\n", b"x" * 16384 + b"\n"):
         assert not sender.offer(line)
     assert sender.stats() == {"pending": 0, "invalid": 4}
+
+
+def test_background_shutdown_counts_backlog_while_request_finishes():
+    sender = ReactionDelivery("knowledge.invalid", "synthetic")
+    entered, release = Event(), Event()
+
+    def stall(*args, **kwargs):
+        entered.set()
+        assert release.wait(3)
+
+    with patch("azazel_edge.integrations.reaction_delivery.HTTPSConnection") as factory:
+        factory.return_value.request.side_effect = stall
+        factory.return_value.getresponse.return_value.status = 202
+        sender.start()
+        sender.start()
+        try:
+            assert sender.offer(b'{}\n')
+            assert entered.wait(3)
+            assert sender.offer(b'{}\n')
+            assert not sender.stop(timeout=0)
+            assert not sender.offer(b'{}\n')
+        finally:
+            release.set()
+            assert sender.stop()
+        assert factory.call_count == 1
+        assert sender.stats() == {"accepted": 1, "shutdown_dropped": 1, "closed": 1, "pending": 0}
