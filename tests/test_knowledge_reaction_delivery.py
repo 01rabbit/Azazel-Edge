@@ -67,3 +67,22 @@ def test_background_shutdown_counts_backlog_while_request_finishes():
             assert sender.stop()
         assert factory.call_count == 1
         assert sender.stats() == {"accepted": 1, "shutdown_dropped": 1, "closed": 1, "pending": 0}
+
+
+def test_foreground_service_owns_worker_and_restores_signal_handler(tmp_path):
+    import signal
+    from azazel_edge.outcome.reaction_export import service_reaction_sink
+
+    token = tmp_path / "token"
+    token.write_text("synthetic")
+    token.chmod(0o600)
+    previous = signal.getsignal(signal.SIGTERM)
+    with patch("azazel_edge.outcome.reaction_export.ReactionDelivery") as factory:
+        with service_reaction_sink(None, None, None) as disabled:
+            assert disabled is None
+        factory.assert_not_called()
+        with service_reaction_sink("localhost:9443", token, "edge1") as sink:
+            assert callable(sink)
+            factory.return_value.start.assert_called_once()
+        factory.return_value.stop.assert_called_once()
+    assert signal.getsignal(signal.SIGTERM) == previous

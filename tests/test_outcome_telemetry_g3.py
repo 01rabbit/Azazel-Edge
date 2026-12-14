@@ -330,6 +330,24 @@ class OutcomeTelemetryCollectorTests(unittest.TestCase):
         self.assertRegex(json.loads(queue.offer.call_args.args[0])["actor_key"], r"^session-[a-f0-9]{24}$")
         self.assertFalse(offer_observed_window(queue, bound, outcome, **keys))
 
+    def test_delivery_requires_committed_observation_if_journal_is_present(self) -> None:
+        from unittest.mock import Mock
+
+        for accepted in (False, True):
+            collector = self._collector()
+            collector.persistence = Mock()
+            collector.persistence.commit_outcome.return_value = accepted
+            sink = Mock()
+            collector.reaction_sink = sink
+            event = rust_event(ts="1970-01-01T00:16:40Z", trace="journal-export")
+            self.assertTrue(collector.observe_event(event, observed_epoch=1000))
+            records = collector.finalize_due(epoch=1004)
+            self.assertEqual(len(records), int(accepted))
+            self.assertEqual(sink.call_count, int(accepted))
+            if accepted:
+                receipt, outcome = sink.call_args.args
+                self.assertEqual(receipt.execution_id, outcome.execution_id)
+
     def test_no_policy_for_action_means_no_observation(self) -> None:
         collector = self._collector()
         self.assertFalse(
