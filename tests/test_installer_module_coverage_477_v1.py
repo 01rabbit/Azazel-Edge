@@ -17,6 +17,9 @@ from __future__ import annotations
 
 import ast
 import re
+import shutil
+import subprocess
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -171,6 +174,22 @@ def test_every_module_the_installed_code_imports_is_installed():
     needed = {str(p.relative_to(ROOT)) for p in _closure(starts)}
     missing = sorted(needed - installed)
     assert not missing, f"imported by installed code but not installed: {missing}"
+
+
+def test_clean_install_can_load_governed_trace_without_replay_package(tmp_path):
+    for rel in _installer_sources():
+        if rel.startswith("py/") and rel.endswith(".py"):
+            destination = tmp_path / rel
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(ROOT / rel, destination)
+    assert not (tmp_path / "py/azazel_edge/mio").exists()
+    subprocess.run([sys.executable, "-I", "-c", """
+import sys
+sys.path.insert(0, sys.argv[1])
+from azazel_edge.audit.governed_mio_trace import _worker
+assert _worker(sys.argv[2]) is None
+assert 'azazel_mio.lifecycle' not in sys.modules
+""", str(tmp_path / "py"), str(tmp_path / "missing.json")], check=True)
 
 
 def test_every_package_module_is_installed_or_excluded_on_purpose():

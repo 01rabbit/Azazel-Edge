@@ -105,3 +105,12 @@ __all__ = [
     "validate_playbook",
     "verify_generic_fallback",
 ]
+
+
+def __getattr__(name):
+    # Compatibility for consumers of the transition to the installed audit
+    # adapter. Replay-only users do not initialize the product adapter.
+    if name == "governed_trace":
+        import azazel_edge.audit.governed_mio_trace as governed_trace
+        return governed_trace
+    raise AttributeError(name)

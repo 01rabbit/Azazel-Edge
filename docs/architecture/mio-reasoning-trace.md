@@ -185,7 +185,7 @@ stricter checks in addition:
 
 ### Port for a service (off by default)
 
-`trace_recorder.py` provides the recorder used by the opt-in governed worker.
+`trace_recorder.py` exposes the recorder to offline callers. The product worker uses the same implementation from the installed audit package.
 
 - `load_trace_audit_config(path)` reads `mio.trace_audit_config.v1` JSON
   (`enabled`, `path`, `key_file`, `max_file_bytes`, `max_files`; unknown

@@ -312,7 +312,7 @@ def test_key_file_of_another_user_is_refused(tmp_path):
 
 
 def test_no_environment_variable_or_built_in_key():
-    src = (ROOT / "py" / "azazel_edge" / "mio" / "trace_recorder.py").read_text(encoding="utf-8")
+    src = (ROOT / "py" / "azazel_edge" / "audit" / "mio_trace_recorder.py").read_text(encoding="utf-8")
     assert "os.environ" not in src and "getenv" not in src
     script = SCRIPT.read_text(encoding="utf-8")
     assert "${AZAZEL" not in script and "EnvironmentFile" not in script
@@ -324,9 +324,12 @@ _PORT_SELF = {
     SCRIPT,
     EXPORT_CLI,
     SHIPPED_CONFIG,
+    ROOT / "py" / "azazel_edge" / "audit" / "mio_trace_recorder.py",
+    ROOT / "py" / "azazel_edge" / "audit" / "mio_trace_audit.py",
+    ROOT / "py" / "azazel_edge" / "audit" / "governed_mio_trace.py",
 }
 _PORT_NEEDLES = (
-    b"mio.governed_trace", b"mio_trace_audit.json", b"trace_recorder", b"mio.trace_export", b"mio import trace_export", b"provision_mio_trace_audit_key",
+    b"audit.governed_mio_trace", b"mio_trace_audit.json", b"trace_recorder", b"mio.trace_export", b"mio import trace_export", b"provision_mio_trace_audit_key",
     b"mio-trace-audit.key", b"azazel-mio-trace-export", b"TraceAuditSink", b"open_trace_audit", b"record_cycle",
 )
 
@@ -349,7 +352,7 @@ def test_shipped_config_is_disabled_and_only_governed_worker_can_start_the_port(
             data = path.read_bytes()
             checked += 1
             for needle in _PORT_NEEDLES:
-                if path == worker and needle == b"mio.governed_trace":
+                if path == worker and needle == b"audit.governed_mio_trace":
                     continue
                 assert needle not in data, (str(path.relative_to(ROOT)), needle)
     assert checked > 100

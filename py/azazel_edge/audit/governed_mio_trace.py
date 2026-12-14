@@ -5,7 +5,7 @@ from pathlib import Path
 import sqlite3
 import stat
 
-from .trace_recorder import has_symlink_parent, load_trace_audit_config, open_trace_audit
+from .mio_trace_recorder import has_symlink_parent, load_trace_audit_config, open_trace_audit
 
 
 class TraceUnavailable(RuntimeError):

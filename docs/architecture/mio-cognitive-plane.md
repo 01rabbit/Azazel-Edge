@@ -19,7 +19,7 @@ the entry point that ties them together.
 | Name used here | What it is | Code | Runs in |
 | --- | --- | --- | --- |
 | **M.I.O. persona** | The operator-facing wording of the live AI agent: the analyst, ops coach and manual-query prompts, the Mattermost `[M.I.O.]` replies, the triage prefaces. Persona text is not authority ([MIO_PERSONA_PROFILE.md](../MIO_PERSONA_PROFILE.md)). | `py/azazel_edge_ai/agent.py`, `azazel_edge_web/app.py` | `azazel-edge-ai-agent.service` (account `azazel-agent`), `azazel-edge-web.service` (account `azazel-web`) |
-| **M.I.O. cognitive core** | The bounded reasoning library: SituationFrame, playbooks, hypotheses, evidence gaps, typed read-only Capability Broker, grounding, lifecycle, no-model handoff, trace audit. | `py/azazel_edge/mio/` | No service. The only callers are the offline tools `bin/azazel-mio-shadow-replay`, `bin/azazel-mio-evaluate` and the read-only `bin/azazel-mio-trace-export`. No systemd unit starts them. |
+| **M.I.O. cognitive core** | The bounded reasoning library: SituationFrame, playbooks, hypotheses, evidence gaps, typed read-only Capability Broker, grounding, lifecycle, no-model handoff, trace audit. | `py/azazel_edge/mio/` | The replay library is called by the offline tools `bin/azazel-mio-shadow-replay`, `bin/azazel-mio-evaluate` and the read-only `bin/azazel-mio-trace-export`. No systemd unit starts these tools. The governed worker uses the installed audit projection and the separately pinned shared AssistantCore. |
 
 The cognitive core is therefore a shadow/replay component today. Its output is
 not read by any running service. Wiring it into a service is open work

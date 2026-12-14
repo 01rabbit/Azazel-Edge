@@ -2590,7 +2590,7 @@ def _analyze_mio_fast_result(payload: Dict[str, Any], remaining_seconds: float,
     frame = MioSituationFrame.from_dict(payload)
     if not frame.evidence_refs:
         raise ValueError("no_stable_frame_evidence")
-    from azazel_edge.mio.governed_trace import TraceUnavailable, governed_trace_cycle
+    from azazel_edge.audit.governed_mio_trace import TraceUnavailable, governed_trace_cycle
     try:
         cycle = governed_trace_cycle()
         core = AssistantCore(model=measured_transport, **({"coordinator": cycle} if cycle else {}))
