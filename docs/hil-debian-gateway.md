@@ -156,6 +156,19 @@ truncated or withdrawn source stops acquisition. The producer never opens
 the passive log for this route. Legacy passive acquisition continues
 independently.
 
+The source rotates the EVE file itself, so a capture is not limited by the
+file's 64 MiB bound. When the live file reaches 32 MiB the source publishes
+a rotating `capture.json`, renames the file to `eve-<segment>.json`, creates
+a fresh `eve.json` and sends Suricata SIGHUP. Suricata reopens `eve.json` at
+its next write; stats are written every 30 seconds. Once the child holds only
+the new file the source publishes the sealed successor: the next segment's
+device and inode, and the old segment's identity and final length. The
+consumer drains the sealed segment to that length, then reads the new one
+from its start, so nothing is lost or read twice. Only one sealed segment
+is kept. Any other change of the file or the evidence still stops
+acquisition, as does a rotation Suricata has not taken up within 90 seconds;
+the 64 MiB bound on the live file stays in force.
+
 Gateway events and forwarding statistics carry
 `azazel-edge/acquisition/v1` provenance at the private intake socket.
 The source supervisor holds a POSIX byte-range lock on its small readiness

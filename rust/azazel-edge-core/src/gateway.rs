@@ -11,7 +11,7 @@ use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsE
 use std::os::unix::net::{SocketAddr, UnixDatagram};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -19,8 +19,15 @@ const ACQUISITION: &str = "/run/azazel-gateway-observation/source/acquisition.js
 const SOURCE_ROOT: &str = "/run/azazel-edge-gateway-source";
 const STARTED: &str = "/run/azazel-gateway-source-proof/started";
 const ACQUISITION_SCHEMA: &str = "azazel-edge/acquisition/v1";
-const CAPTURE_SCHEMA: &str = "azazel-edge/gateway-capture/v1";
+const CAPTURE_SCHEMA: &str = "azazel-edge/gateway-capture/v2";
+/// Hard bound on the live segment. Rotation starts well below it, so the
+/// bound only stops a capture whose rotation failed to take hold.
 const EVE_LIMIT: u64 = 64 * 1024 * 1024;
+const ROTATE_AT: u64 = 32 * 1024 * 1024;
+/// Suricata reopens its EVE file at its next write after SIGHUP. Stats are
+/// written every 30 s, so a healthy child switches well within this.
+const ROTATION_DEADLINE: Duration = Duration::from_secs(90);
+const SIGHUP: c_int = 1;
 const RECORD_LIMIT: u64 = 2048;
 const O_NONBLOCK: i32 = 0o4000;
 static LIVE_SOURCE: OnceLock<(Source, Value)> = OnceLock::new();
@@ -74,13 +81,65 @@ fn uuid(value: &str) -> bool {
         && value.bytes().any(|byte| byte != b'0' && byte != b'-')
 }
 
+/// A finished EVE segment: renamed aside, no longer held by Suricata, and of
+/// a fixed length the consumer drains before it moves to the next segment.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Sealed {
+    segment: u64,
+    dev: u64,
+    ino: u64,
+    len: u64,
+}
+
+/// The source's published capture evidence. `dev`/`ino` name the live
+/// segment at `eve.json`. While `rotating` is set the live segment is being
+/// renamed to its sealed name and the next one has not been taken up yet.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Capture {
     schema: String,
     acquisition: Acquisition,
+    segment: u64,
     dev: u64,
     ino: u64,
+    rotating: bool,
+    previous: Option<Sealed>,
+}
+
+impl Capture {
+    /// Whether `next` is this evidence, its rotation announcement, or the
+    /// single sealed successor of this segment. Any other change, including an
+    /// unannounced file swap, is a withdrawal.
+    fn admits(&self, next: &Capture) -> bool {
+        if next.schema != CAPTURE_SCHEMA || next.acquisition != self.acquisition {
+            return false;
+        }
+        if next == self {
+            return true;
+        }
+        let same_segment = (next.segment, next.dev, next.ino, next.previous)
+            == (self.segment, self.dev, self.ino, self.previous);
+        if same_segment && next.rotating && !self.rotating {
+            return true;
+        }
+        self.segment.checked_add(1) == Some(next.segment)
+            && !next.rotating
+            && (next.dev, next.ino) != (self.dev, self.ino)
+            && next.previous.is_some_and(|sealed| {
+                (sealed.segment, sealed.dev, sealed.ino) == (self.segment, self.dev, self.ino)
+            })
+    }
+}
+
+fn sealed_path(directory: &Path, segment: u64) -> PathBuf {
+    directory.join(format!("eve-{segment}.json"))
+}
+
+fn publish_capture(directory: &Path, capture: &Capture) -> io::Result<()> {
+    let staging = directory.join("capture.pending");
+    write_new(&staging, &serde_json::to_vec(capture)?)?;
+    fs::rename(staging, directory.join("capture.json"))
 }
 
 fn refused(reason: &'static str) -> io::Error {
@@ -120,9 +179,27 @@ fn write_new(path: &Path, content: &[u8]) -> io::Result<()> {
 }
 
 pub struct Source {
-    capture: Capture,
+    capture: Mutex<Capture>,
+    directory: PathBuf,
     evidence: PathBuf,
     pub eve: PathBuf,
+}
+
+/// What the consumer reads next, as the source's evidence describes it.
+pub enum Step {
+    /// Read `eve.json`; it is the bound live segment.
+    Current,
+    /// The source is rotating. Keep reading the bound file under its sealed
+    /// name once it has one, otherwise under `eve.json`; neither may be a
+    /// different file.
+    Rotating { sealed: PathBuf },
+    /// The bound file is sealed at `len` bytes under `sealed`. Drain it, then
+    /// follow the next segment, already open as `next`.
+    Sealed {
+        sealed: PathBuf,
+        len: u64,
+        next: File,
+    },
 }
 
 impl Source {
@@ -134,10 +211,14 @@ impl Source {
         if capture.schema != CAPTURE_SCHEMA || capture.acquisition != acquisition {
             return Err(refused("gateway capture is outside the admitted epoch"));
         }
+        if capture.rotating {
+            return Err(refused("gateway capture is rotating"));
+        }
         let source = Self {
-            capture,
-            evidence,
+            capture: Mutex::new(capture),
             eve: directory.join("eve.json"),
+            directory,
+            evidence,
         };
         let file = source.current_file()?;
         LIVE_SOURCE
@@ -146,26 +227,77 @@ impl Source {
         Ok((&LIVE_SOURCE.get().expect("set gateway source").0, file))
     }
 
-    fn verify_evidence(&self) -> io::Result<()> {
-        if Acquisition::read(Path::new(ACQUISITION))? != self.capture.acquisition
-            || read_record::<Capture>(&self.evidence)? != self.capture
-            || !ready_lock_matches(&self.capture.acquisition.epoch)?
+    fn accepted(&self) -> Capture {
+        self.capture
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+    }
+
+    fn published(&self) -> io::Result<Capture> {
+        let capture = self.accepted();
+        let next: Capture = read_record(&self.evidence)?;
+        if Acquisition::read(Path::new(ACQUISITION))? != capture.acquisition
+            || !capture.admits(&next)
+            || !ready_lock_matches(&capture.acquisition.epoch)?
         {
             return Err(refused("gateway capture evidence withdrawn"));
         }
-        Ok(())
+        Ok(next)
     }
 
-    pub fn current_file(&self) -> io::Result<File> {
-        self.verify_evidence()?;
+    fn verify_evidence(&self) -> io::Result<()> {
+        self.published().map(|_| ())
+    }
+
+    fn live_file(&self, capture: &Capture) -> io::Result<File> {
         let file = open_regular(&self.eve)?;
         let metadata = file.metadata()?;
-        if (metadata.dev(), metadata.ino()) != (self.capture.dev, self.capture.ino)
+        if (metadata.dev(), metadata.ino()) != (capture.dev, capture.ino)
             || metadata.len() >= EVE_LIMIT
         {
             return Err(refused("gateway capture file changed or exceeds its bound"));
         }
         Ok(file)
+    }
+
+    pub fn current_file(&self) -> io::Result<File> {
+        let next = self.published()?;
+        let capture = self.accepted();
+        if next != capture {
+            return Err(refused("gateway capture is rotating"));
+        }
+        self.live_file(&capture)
+    }
+
+    /// Accept the source's current evidence and say what to read. Only the
+    /// consumer's loop calls this; it is the one place the accepted segment
+    /// advances.
+    pub fn step(&self) -> io::Result<Step> {
+        let next = self.published()?;
+        let capture = self.accepted();
+        let step = if next.segment != capture.segment {
+            let sealed = next
+                .previous
+                .ok_or_else(|| refused("gateway successor names no sealed segment"))?;
+            Step::Sealed {
+                sealed: sealed_path(&self.directory, sealed.segment),
+                len: sealed.len,
+                next: self.live_file(&next)?,
+            }
+        } else if next.rotating {
+            Step::Rotating {
+                sealed: sealed_path(&self.directory, next.segment),
+            }
+        } else {
+            self.live_file(&next)?;
+            Step::Current
+        };
+        *self
+            .capture
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = next;
+        Ok(step)
     }
 }
 
@@ -215,7 +347,22 @@ fn socket_inodes(text: &str, ifindex: u32) -> Vec<u64> {
         .collect()
 }
 
-fn child_captures(pid: u32, ifindex: u32, dev: u64, ino: u64) -> io::Result<bool> {
+/// The identities of the regular files the child holds open.
+fn child_files(pid: u32) -> io::Result<Vec<(u64, u64)>> {
+    let mut files = Vec::new();
+    for entry in fs::read_dir(format!("/proc/{pid}/fd"))? {
+        if let Ok(metadata) = fs::metadata(entry?.path()) {
+            if metadata.is_file() {
+                files.push((metadata.dev(), metadata.ino()));
+            }
+        }
+    }
+    Ok(files)
+}
+
+/// Whether the child owns a packet socket on the admitted interface and holds
+/// one of `files` open.
+fn child_captures(pid: u32, ifindex: u32, files: &[(u64, u64)]) -> io::Result<bool> {
     let sockets = socket_inodes(&fs::read_to_string("/proc/net/packet")?, ifindex);
     let mut interface = false;
     let mut source_file = false;
@@ -232,7 +379,7 @@ fn child_captures(pid: u32, ifindex: u32, dev: u64, ino: u64) -> io::Result<bool
             }
         }
         if let Ok(metadata) = fs::metadata(&path) {
-            source_file |= metadata.is_file() && (metadata.dev(), metadata.ino()) == (dev, ino);
+            source_file |= metadata.is_file() && files.contains(&(metadata.dev(), metadata.ino()));
         }
     }
     Ok(interface && source_file)
@@ -321,10 +468,97 @@ impl Drop for ReadyProof {
     }
 }
 
-fn supervise(child: &mut Child, directory: &Path, capture: Capture) -> io::Result<()> {
-    let evidence = directory.join("capture.json");
+/// A rotation the source has started and Suricata has not yet taken up.
+struct Rotation {
+    old: (u64, u64),
+    started: Instant,
+}
+
+/// Announce the rotation, move the live segment to its sealed name and put
+/// a fresh, source-owned `eve.json` in its place. Suricata keeps writing the
+/// old file until `reopen` makes it open `eve.json` again. Only the segment
+/// before this one is removed: one sealed segment is kept for the consumer.
+fn begin_rotation(
+    directory: &Path,
+    capture: &mut Capture,
+    reopen: impl FnOnce() -> io::Result<()>,
+    now: Instant,
+) -> io::Result<Rotation> {
+    capture.rotating = true;
+    publish_capture(directory, capture)?;
+    if let Some(previous) = capture.previous {
+        match fs::remove_file(sealed_path(directory, previous.segment)) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+            _ => {}
+        }
+    }
+    let sealed = sealed_path(directory, capture.segment);
+    if fs::symlink_metadata(&sealed).is_ok() {
+        return Err(refused("gateway sealed segment already exists"));
+    }
+    let eve = directory.join("eve.json");
+    fs::rename(&eve, &sealed)?;
+    write_new(&eve, &[])?;
+    let next = open_regular(&eve)?.metadata()?;
+    let rotation = Rotation {
+        old: (capture.dev, capture.ino),
+        started: now,
+    };
+    (capture.dev, capture.ino) = (next.dev(), next.ino());
+    reopen()?;
+    Ok(rotation)
+}
+
+/// Seal the old segment once the child holds only the new one, and publish
+/// the successor evidence. `Ok(false)` means not yet; a rotation that does not
+/// take hold by the deadline stops the capture.
+fn finish_rotation(
+    directory: &Path,
+    capture: &mut Capture,
+    rotation: &Rotation,
+    held: &[(u64, u64)],
+    now: Instant,
+) -> io::Result<bool> {
+    if !held.contains(&(capture.dev, capture.ino)) || held.contains(&rotation.old) {
+        if now.saturating_duration_since(rotation.started) >= ROTATION_DEADLINE {
+            return Err(refused("gateway EVE rotation was not taken up"));
+        }
+        return Ok(false);
+    }
+    let sealed = open_regular(&sealed_path(directory, capture.segment))?.metadata()?;
+    if (sealed.dev(), sealed.ino()) != rotation.old {
+        return Err(refused("gateway sealed segment changed"));
+    }
+    capture.previous = Some(Sealed {
+        segment: capture.segment,
+        dev: rotation.old.0,
+        ino: rotation.old.1,
+        len: sealed.len(),
+    });
+    capture.segment = capture
+        .segment
+        .checked_add(1)
+        .ok_or_else(|| refused("gateway segment counter exhausted"))?;
+    capture.rotating = false;
+    publish_capture(directory, capture)?;
+    Ok(true)
+}
+
+fn signal_reopen(child: &Child) -> io::Result<()> {
+    extern "C" {
+        fn kill(pid: c_int, signal: c_int) -> c_int;
+    }
+    // Ownership is held by Child and PID reuse cannot precede our wait.
+    if unsafe { kill(child.id() as c_int, SIGHUP) } < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+fn supervise(child: &mut Child, directory: &Path, mut capture: Capture) -> io::Result<()> {
     let startup_deadline = Instant::now() + Duration::from_secs(20);
     let mut ready = None;
+    let mut rotation: Option<Rotation> = None;
     while !crate::stop_signal::requested() {
         if child.try_wait()?.is_some() {
             return Err(refused("gateway source exited"));
@@ -339,26 +573,32 @@ fn supervise(child: &mut Child, directory: &Path, capture: Capture) -> io::Resul
         {
             return Err(refused("gateway EVE changed or reached its bound"));
         }
-        let bound = child_captures(
-            child.id(),
-            capture.acquisition.ifindex,
-            capture.dev,
-            capture.ino,
-        )?;
+        let mut files = vec![(capture.dev, capture.ino)];
+        files.extend(rotation.as_ref().map(|pending| pending.old));
+        let bound = child_captures(child.id(), capture.acquisition.ifindex, &files)?;
         if ready.is_some() {
             if !bound {
                 return Err(refused("gateway child lost its capture binding"));
             }
-        } else {
-            if bound {
-                let staging = directory.join("capture.pending");
-                write_new(&staging, &serde_json::to_vec(&capture)?)?;
-                fs::rename(staging, &evidence)?;
-                ready = Some(ReadyProof::publish(&capture.acquisition.epoch)?);
-                notify_ready()?;
-            } else if Instant::now() >= startup_deadline {
-                return Err(refused("gateway capture readiness deadline expired"));
+            if let Some(pending) = &rotation {
+                let held = child_files(child.id())?;
+                if finish_rotation(directory, &mut capture, pending, &held, Instant::now())? {
+                    rotation = None;
+                }
+            } else if metadata.len() >= ROTATE_AT {
+                rotation = Some(begin_rotation(
+                    directory,
+                    &mut capture,
+                    || signal_reopen(child),
+                    Instant::now(),
+                )?);
             }
+        } else if bound {
+            publish_capture(directory, &capture)?;
+            ready = Some(ReadyProof::publish(&capture.acquisition.epoch)?);
+            notify_ready()?;
+        } else if Instant::now() >= startup_deadline {
+            return Err(refused("gateway capture readiness deadline expired"));
         }
         thread::sleep(Duration::from_millis(100));
     }
@@ -385,8 +625,11 @@ pub fn run_source() -> io::Result<()> {
     let capture = Capture {
         schema: CAPTURE_SCHEMA.into(),
         acquisition,
+        segment: 0,
         dev: metadata.dev(),
         ino: metadata.ino(),
+        rotating: false,
+        previous: None,
     };
     let log = OpenOptions::new()
         .create_new(true)
@@ -466,5 +709,237 @@ mod tests {
         fs::write(&path, serde_json::to_vec(&proof).unwrap()).unwrap();
         assert!(Acquisition::read(&path).is_err());
         fs::remove_file(path).unwrap();
+    }
+    fn acquisition() -> Acquisition {
+        Acquisition {
+            schema: ACQUISITION_SCHEMA.into(),
+            route: "gateway".into(),
+            epoch: "ab8e1490-ba7e-45cb-9796-e643d9034e70".into(),
+            ifindex: 17,
+            interface: "br0".into(),
+        }
+    }
+
+    fn capture(segment: u64, ino: u64) -> Capture {
+        Capture {
+            schema: CAPTURE_SCHEMA.into(),
+            acquisition: acquisition(),
+            segment,
+            dev: 1,
+            ino,
+            rotating: false,
+            previous: None,
+        }
+    }
+
+    fn sealed_successor(of: &Capture, ino: u64, len: u64) -> Capture {
+        Capture {
+            segment: of.segment + 1,
+            ino,
+            rotating: false,
+            previous: Some(Sealed {
+                segment: of.segment,
+                dev: of.dev,
+                ino: of.ino,
+                len,
+            }),
+            ..of.clone()
+        }
+    }
+
+    #[test]
+    fn evidence_admits_only_an_announced_rotation_or_its_sealed_successor() {
+        let live = capture(0, 10);
+        assert!(live.admits(&live));
+        let announced = Capture {
+            rotating: true,
+            ..live.clone()
+        };
+        assert!(live.admits(&announced));
+        let next = sealed_successor(&live, 11, 4096);
+        assert!(announced.admits(&next));
+        assert!(live.admits(&next));
+        assert!(next.admits(&next));
+
+        let swapped = capture(0, 99);
+        assert!(!live.admits(&swapped), "an unannounced file swap");
+        let swapped_while_rotating = Capture {
+            ino: 99,
+            ..announced.clone()
+        };
+        assert!(!live.admits(&swapped_while_rotating));
+        let skipped = sealed_successor(&next, 12, 1);
+        assert!(!live.admits(&skipped), "a skipped segment");
+        let same_file = sealed_successor(&live, 10, 1);
+        assert!(!live.admits(&same_file), "a successor on the same file");
+        let mut wrong_seal = next.clone();
+        wrong_seal.previous.as_mut().unwrap().ino = 77;
+        assert!(!live.admits(&wrong_seal), "a seal of another file");
+        let mut moved = next.clone();
+        moved.acquisition.ifindex = 18;
+        assert!(!live.admits(&moved), "another acquisition");
+        assert!(!next.admits(&live), "a step back");
+        let mut v1 = live.clone();
+        v1.schema = "azazel-edge/gateway-capture/v1".into();
+        assert!(!live.admits(&v1));
+    }
+
+    fn rotation_dir(tag: &str) -> PathBuf {
+        let directory = std::env::temp_dir().join(format!(
+            "edge-gateway-rotation-{tag}-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&directory);
+        fs::DirBuilder::new()
+            .mode(0o750)
+            .create(&directory)
+            .unwrap();
+        directory
+    }
+
+    fn identity(path: &Path) -> (u64, u64) {
+        let metadata = fs::metadata(path).unwrap();
+        (metadata.dev(), metadata.ino())
+    }
+
+    fn live_capture(directory: &Path) -> Capture {
+        let eve = directory.join("eve.json");
+        write_new(&eve, &[]).unwrap();
+        let (dev, ino) = identity(&eve);
+        Capture {
+            dev,
+            ino,
+            ..capture(0, 0)
+        }
+    }
+
+    #[test]
+    fn rotation_seals_the_old_segment_once_the_writer_reopens() {
+        let directory = rotation_dir("seal");
+        let eve = directory.join("eve.json");
+        let mut capture = live_capture(&directory);
+        publish_capture(&directory, &capture).unwrap();
+        let mut writer = OpenOptions::new().append(true).open(&eve).unwrap();
+        writer.write_all(b"{\"n\":1}\n").unwrap();
+        let before = capture.clone();
+        let now = Instant::now();
+        let mut reopened = false;
+        let rotation = begin_rotation(
+            &directory,
+            &mut capture,
+            || {
+                reopened = true;
+                Ok(())
+            },
+            now,
+        )
+        .unwrap();
+        assert!(reopened);
+        let announced: Capture = read_record(&directory.join("capture.json")).unwrap();
+        assert!(announced.rotating && before.admits(&announced));
+        assert_eq!((announced.dev, announced.ino), (before.dev, before.ino));
+        assert_eq!(
+            identity(&sealed_path(&directory, 0)),
+            (before.dev, before.ino)
+        );
+        assert_eq!(identity(&eve), (capture.dev, capture.ino));
+
+        // Suricata keeps the old file until its next write.
+        writer.write_all(b"{\"n\":2}\n").unwrap();
+        let held = [(before.dev, before.ino)];
+        assert!(!finish_rotation(&directory, &mut capture, &rotation, &held, now).unwrap());
+        let both = [(before.dev, before.ino), (capture.dev, capture.ino)];
+        assert!(!finish_rotation(&directory, &mut capture, &rotation, &both, now).unwrap());
+        drop(writer);
+        let writer = OpenOptions::new().append(true).open(&eve).unwrap();
+        let held = [identity(&eve)];
+        assert!(finish_rotation(&directory, &mut capture, &rotation, &held, now).unwrap());
+        let sealed: Capture = read_record(&directory.join("capture.json")).unwrap();
+        assert_eq!(sealed, capture);
+        assert!(announced.admits(&sealed) && before.admits(&sealed));
+        let previous = sealed.previous.unwrap();
+        assert_eq!((previous.segment, previous.len), (0, 16));
+        assert_eq!(sealed.segment, 1);
+        drop(writer);
+
+        // The next rotation keeps one sealed segment: it removes eve-0.
+        let rotation = begin_rotation(&directory, &mut capture, || Ok(()), now).unwrap();
+        assert!(!sealed_path(&directory, 0).exists());
+        assert!(sealed_path(&directory, 1).exists());
+        let held = [identity(&eve)];
+        assert!(finish_rotation(&directory, &mut capture, &rotation, &held, now).unwrap());
+        assert_eq!(capture.segment, 2);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn a_rotation_that_does_not_take_hold_stops_the_capture() {
+        let directory = rotation_dir("deadline");
+        let mut capture = live_capture(&directory);
+        let old = (capture.dev, capture.ino);
+        let now = Instant::now();
+        let rotation = begin_rotation(&directory, &mut capture, || Ok(()), now).unwrap();
+        assert!(!finish_rotation(&directory, &mut capture, &rotation, &[old], now).unwrap());
+        let late = now + ROTATION_DEADLINE;
+        assert!(finish_rotation(&directory, &mut capture, &rotation, &[old], late).is_err());
+        assert!(capture.rotating);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn a_failed_or_tampered_rotation_is_refused() {
+        let directory = rotation_dir("refuse");
+        let mut capture = live_capture(&directory);
+        let failed = begin_rotation(
+            &directory,
+            &mut capture,
+            || Err(io::Error::other("no child")),
+            Instant::now(),
+        );
+        assert!(failed.is_err());
+
+        let directory = rotation_dir("occupied");
+        let mut capture = live_capture(&directory);
+        fs::write(sealed_path(&directory, 0), b"planted").unwrap();
+        assert!(begin_rotation(&directory, &mut capture, || Ok(()), Instant::now()).is_err());
+
+        let directory = rotation_dir("swapped-seal");
+        let mut capture = live_capture(&directory);
+        let now = Instant::now();
+        let rotation = begin_rotation(&directory, &mut capture, || Ok(()), now).unwrap();
+        let sealed = sealed_path(&directory, 0);
+        fs::remove_file(&sealed).unwrap();
+        fs::write(&sealed, b"other").unwrap();
+        let held = [(capture.dev, capture.ino)];
+        assert!(finish_rotation(&directory, &mut capture, &rotation, &held, now).is_err());
+        for tag in ["refuse", "occupied", "swapped-seal"] {
+            let _ = fs::remove_dir_all(rotation_dir(tag));
+        }
+    }
+
+    #[test]
+    fn the_consumer_refuses_another_file_or_one_past_the_bound() {
+        let directory = rotation_dir("consumer");
+        let capture = live_capture(&directory);
+        let source = Source {
+            capture: Mutex::new(capture.clone()),
+            evidence: directory.join("capture.json"),
+            eve: directory.join("eve.json"),
+            directory: directory.clone(),
+        };
+        assert!(source.live_file(&capture).is_ok());
+        let other = Capture {
+            ino: capture.ino + 1,
+            ..capture.clone()
+        };
+        assert!(source.live_file(&other).is_err());
+        OpenOptions::new()
+            .write(true)
+            .open(&source.eve)
+            .unwrap()
+            .set_len(EVE_LIMIT)
+            .unwrap();
+        assert!(source.live_file(&capture).is_err());
+        fs::remove_dir_all(directory).unwrap();
     }
 }
