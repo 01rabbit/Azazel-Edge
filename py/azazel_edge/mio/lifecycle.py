@@ -87,20 +87,12 @@ def _evidence_errors(h: MioHypothesis, allowed_refs: Collection[str] | None) -> 
     """strengthened needs supporting refs; weakened needs refuting refs or a named gap.
     When ``allowed_refs`` is given, the cited refs must belong to the current context."""
     errors: list[str] = []
-    if h.status is _H.STRENGTHENED:
-        refs = h.supporting_evidence_refs
-        if not refs:
-            errors.append(f"strengthened_without_supporting_evidence:{h.hypothesis_id}")
-    elif h.status is _H.WEAKENED:
-        refs = h.contradicting_evidence_refs
-        if not refs and not h.missing_evidence:
-            errors.append(f"weakened_without_refuting_evidence_or_gap:{h.hypothesis_id}")
-    elif h.status is _H.FALSIFIED:
-        refs = h.contradicting_evidence_refs
-    else:
-        return errors
+    if h.status is _H.STRENGTHENED and not h.supporting_evidence_refs:
+        errors.append(f"strengthened_without_supporting_evidence:{h.hypothesis_id}")
+    if h.status is _H.WEAKENED and not h.contradicting_evidence_refs and not h.missing_evidence:
+        errors.append(f"weakened_without_refuting_evidence_or_gap:{h.hypothesis_id}")
     if allowed_refs is not None:
-        for ref in refs:
+        for ref in dict.fromkeys(h.supporting_evidence_refs + h.contradicting_evidence_refs):
             if ref not in allowed_refs:
                 errors.append(f"lifecycle_ref_outside_context:{h.hypothesis_id}:{ref}")
     return errors
@@ -150,6 +142,8 @@ def apply_hypothesis_update(
         if before is None:
             if h.status not in ENTRY_HYPOTHESIS_STATUSES:
                 errors.append(f"new_hypothesis_must_start_proposed:{h.hypothesis_id}:{h.status.value}")
+            else:
+                errors.extend(_evidence_errors(h, allowed_refs))
             audit.append(_entry(h, "", "proposed_in_update"))
             out.append(h)
             continue
