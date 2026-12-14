@@ -740,9 +740,19 @@ What does reflect model failure today, and why it is not this state:
 - **No health probe of the model runtime.** Nothing probes it, so a hung health
   probe (one of the definition's failure modes) has nothing to act on.
 
-The assignment already defers SO-05 to R6 because the local M.I.O. runtime
-profile is not implemented (Azazel-Nexus#5). Building the state, its audit
-record and a probe would add product function, and that is the owner's decision.
+SO-05 remains unmeasured on the current Nexus profile. Nexus completed its
+earlier runtime-state persistence and transition audit in
+[Nexus #5](https://github.com/01rabbit/Azazel-Nexus/issues/5). It subsequently
+retired local model admission, the model host and the local route in
+[Nexus ADR-0016](https://github.com/01rabbit/Azazel-Nexus/blob/c180e220837b44e06557e28b700f049c5fc97598/docs/adr/0016-remove-local-model-path.md).
+A node that always reports `CORE ONLY` provides no failure-transition timestamp.
+The recorded no-model replay in Edge #372 measures advisory degradation only.
+
+For R6, the owner must nominate a supported integration with an admitted local
+runtime and an observable health/audit transition, or explicitly revise the
+profile to which SO-05 applies. A transition run must link an induced failure
+to the reported capability and its audited cause on the same node. The 30-second
+bound remains in force.
 
 
 ## CI exit semantics (`--ci`)
