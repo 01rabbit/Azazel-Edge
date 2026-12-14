@@ -4,11 +4,11 @@
     function number(v) { return typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null; }
     function text(v, limit) { return typeof v === 'string' ? v.slice(0, limit || 180) : ''; }
     function rowsOf(evidence) {
-        var queues = evidence.alert_queues || {}, rows = [], known = false;
+        var queues = evidence.alert_queues || {}, rows = [], observedBands = [];
         ['now', 'watch', 'backlog'].forEach(function (band) {
             var items = (queues[band] || {}).items;
             if (!Array.isArray(items)) return;
-            known = true;
+            observedBands.push(band);
             items.slice(0, 100).forEach(function (raw) {
                 if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return;
                 var row = { band: band, time: text(raw.ts_iso || raw.ts), source: text(raw.src_ip),
@@ -24,7 +24,7 @@
             var rank = {now: 0, watch: 1, backlog: 2};
             return rank[a.band] - rank[b.band] || (b.risk === null ? -1 : b.risk) - (a.risk === null ? -1 : a.risk) || b.time.localeCompare(a.time);
         });
-        return { known: known, rows: rows };
+        return { known: observedBands.length > 0, observedBands: observedBands, rows: rows };
     }
     function build(detail, now, hours, band, failed) {
         detail = detail || {};
@@ -36,6 +36,8 @@
             : flags.snapshot || (summary.command_strip || {}).stale_warning || now - epoch > 30 ? 'stale'
             : epoch > now + 5 ? 'unknown' : 'current';
         var evidence = detail.evidence || {}, source = rowsOf(evidence);
+        var observed = band === 'all' ? source.observedBands.length : Number(source.observedBands.includes(band));
+        var queueCoverage = observed === 0 ? 'unavailable' : observed === (band === 'all' ? 3 : 1) ? 'complete' : 'partial';
         var rows = source.rows.filter(function (r) { return band === 'all' || r.band === band; });
         var points = ((detail.trends || {}).points || []);
         if (!Array.isArray(points)) points = [];
@@ -45,7 +47,7 @@
             });
         var booth = detail.boothFocus || {}, decision = booth.decision || {}, action = text(decision.action).toUpperCase();
         if (['OBSERVE','NOTIFY','THROTTLE','REDIRECT','ISOLATE'].indexOf(action) < 0) action = '';
-        return { freshness: freshness, epoch: epoch, rows: rows, allRows: source.rows, queueKnown: source.known,
+        return { freshness: freshness, epoch: epoch, rows: rows, allRows: source.rows, queueCoverage: queueCoverage,
             queueNow: number(((evidence.alert_queues || {}).now || {}).count),
             recentCount: Array.isArray(evidence.recent_alerts) ? evidence.recent_alerts.length : null,
             action: action, noc: text(((summary.noc_focus || {}).path_health || {}).status, 32),
@@ -118,13 +120,13 @@
         put('socOverviewRecentValue', model.recentCount === null ? '—' : model.recentCount);
         put('socOverviewDecisionValue', model.action || '—');
         put('socOverviewNocValue', model.noc || '—');
-        put('socOverviewScope', tr('overview.snapshot_scope') + ' · ' + model.rows.length + ' ' + tr('overview.filtered') + ' / ' + model.allRows.length + ' ' + tr('overview.retained'));
+        put('socOverviewScope', (model.queueCoverage === 'partial' ? tr('overview.partial_queue') + ' · ' : '') + tr('overview.snapshot_scope') + ' · ' + model.rows.length + ' ' + tr('overview.filtered') + ' / ' + model.allRows.length + ' ' + tr('overview.retained'));
         put('socOverviewHistoryState', model.storageWarning ? tr('overview.history_unavailable') : tr('overview.history_scope'));
         draw(model.points);
         var focusKey = document.activeElement && document.activeElement.dataset.overviewKey;
         var body = document.getElementById('socOverviewRows'); body.textContent = '';
         if (!model.rows.length) {
-            var empty = node('tr'), cell = node('td', model.queueKnown ? tr('overview.empty') : tr('overview.unavailable'));
+            var empty = node('tr'), cell = node('td', model.queueCoverage === 'unavailable' ? tr('overview.unavailable') : tr('overview.empty'));
             cell.colSpan = 5; empty.appendChild(cell); body.appendChild(empty);
         }
         model.rows.slice(0, 24).forEach(function (row) {
