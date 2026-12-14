@@ -515,9 +515,23 @@ def test_model_transport_reuses_existing_edge_ollama_parser_and_usage_metadata(m
     assert result["prompt_tokens"] == 18 and result["completion_tokens"] == 7
 
 
-def test_shared_core_transport_compiles_task_schema_and_rejects_invalid_model_result(monkeypatch):
+@pytest.mark.parametrize("audit", ["disabled", "enabled", "unwritable"])
+def test_shared_core_transport_compiles_task_schema_and_rejects_invalid_model_result(monkeypatch, tmp_path, audit):
     import pytest
     from azazel_edge_ai import agent
+
+    import json
+    from azazel_edge.mio import governed_trace
+    from azazel_edge_ai.mio_model_lane import MioModelFailure
+
+    path = tmp_path / "trace.jsonl"
+    config = tmp_path / "audit.json"
+    config.write_text(json.dumps({"schema": "mio.trace_audit_config.v1",
+                                  "enabled": audit != "disabled", "path": str(path)}))
+    worker = governed_trace._worker
+    monkeypatch.setattr(governed_trace, "_worker", lambda _: worker(str(config)))
+    if audit == "unwritable":
+        path.mkdir()
 
     observed = []
     def fake_chat(payload, **kwargs):
@@ -539,7 +553,21 @@ def test_shared_core_transport_compiles_task_schema_and_rejects_invalid_model_re
         "freshness_seconds": 0, "truncated": False, "actors": [], "actions": [],
         "deception_context": None,
     }
+    if audit == "unwritable":
+        with pytest.raises(MioModelFailure) as failure:
+            agent._analyze_mio_fast_result(frame, 1.0)
+        assert failure.value.reason == "mio_trace_audit_unavailable"
+        return
     result = agent._analyze_mio_fast_result(frame, 1.0)
+    if audit == "enabled":
+        record = json.loads(path.read_text())
+        assert record["epoch"] == 1 and record["terminal_state"] == "validation_rejected"
+        assert record["edge_decision_ref"] is None
+        assert "Observed Suricata" not in path.read_text()
+        worker.cache_clear()
+        assert worker(str(config))[0].epoch == 2
+    else:
+        assert not path.exists()
     assert result["outcome"] == "degraded"
     assert result["validation_diagnostic"] == {
         "stage": "generate_hypotheses", "rejection_class": "alternative_slots"}
@@ -614,13 +642,23 @@ def test_unexpected_frame_extension_never_reaches_model_prompt(monkeypatch):
     assert len(captured) == control_count
 
 
-def test_valid_fake_transport_runs_full_shared_core_and_lane_preserves_validation_metrics(monkeypatch):
+def test_valid_fake_transport_runs_full_shared_core_and_lane_preserves_validation_metrics(monkeypatch, tmp_path):
     import json
     from azazel_edge_ai import agent
 
+    from azazel_edge.mio import governed_trace
+    from azazel_edge.mio.trace_export import export_incident
+
+    path = tmp_path / "reasoning.jsonl"
+    config = tmp_path / "enabled.json"
+    config.write_text(json.dumps({"schema": "mio.trace_audit_config.v1",
+                                  "enabled": True, "path": str(path)}))
+    worker = governed_trace._worker
+    monkeypatch.setattr(governed_trace, "_worker", lambda _: worker(str(config)))
+
     frame = {
-        "schema_version": "mio.situation_frame.v2", "frame_id": "frame-current",
-        "trace_id": "trace-current", "created_at": "2026-11-01T00:00:00Z",
+        "schema_version": "mio.situation_frame.v2", "frame_id": "frame-1",
+        "trace_id": "trace-1", "created_at": "2026-11-01T00:00:00Z",
         "mission": "Provide a read-only explanation of this accepted Edge event.",
         "current_defensive_state": "NOTIFY", "threat_level": "HIGH",
         "noc_summary": "No NOC evaluation supplied to this bounded live adapter.",
@@ -669,10 +707,17 @@ def test_valid_fake_transport_runs_full_shared_core_and_lane_preserves_validatio
             return True
     monkeypatch.setattr(agent, "AI_GOVERNANCE", Governance())
     lane = LiveMioModelLane(enabled=True, analyze=agent._governed_mio_model_analyze,
-        fast_snapshot=lambda: _fast("19", "external-trace", mio_trace_id="trace-current", frame_id="frame-current"),
+        fast_snapshot=lambda: _fast("19", "external-trace", mio_trace_id="trace-1", frame_id="frame-1"),
         frame_snapshot=lambda generation: frame)
     lane.submit("19", "external-trace")
     result = _wait(lane, "complete")
+
+    records = export_incident(str(path), trace_id="trace-1")["records"]
+    assert len(records) == 1
+    assert records[0]["terminal_state"] == "complete"
+    assert records[0]["cycle_status"] == "prepublication"
+    assert records[0]["recommendation"]["evidence_refs"] == ["suricata_sid:42"]
+    assert "Review the observation" not in path.read_text()
 
     assert [item[0] for item in calls] == ["generate_hypotheses", "identify_evidence_gaps", "recommend"]
     assert all(schema and strict for _task, schema, strict, _limit, _system in calls)
