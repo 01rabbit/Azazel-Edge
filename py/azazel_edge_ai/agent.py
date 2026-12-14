@@ -2590,8 +2590,10 @@ def _analyze_mio_fast_result(payload: Dict[str, Any], remaining_seconds: float,
     frame = MioSituationFrame.from_dict(payload)
     if not frame.evidence_refs:
         raise ValueError("no_stable_frame_evidence")
-    core = AssistantCore(model=measured_transport)
+    from azazel_edge.mio.governed_trace import TraceUnavailable, governed_trace_cycle
     try:
+        cycle = governed_trace_cycle()
+        core = AssistantCore(model=measured_transport, **({"coordinator": cycle} if cycle else {}))
         assistance = core.explain(frame, now=datetime.now(timezone.utc).isoformat(),
             knowledge_attempted=False,
             stale_check=lambda: time.monotonic() >= deadline or bool(stale_check and stale_check()))
@@ -2602,6 +2604,8 @@ def _analyze_mio_fast_result(payload: Dict[str, Any], remaining_seconds: float,
     except Exception as exc:
         metrics["call_timings"] = measured_call_timings()
         reason = "deadline_exceeded" if isinstance(exc, TimeoutError) else "model_error"
+        if isinstance(exc, TraceUnavailable):
+            reason = "mio_trace_audit_unavailable"
         raise MioModelFailure(reason, metrics) from None
     model_accepted = out.get("generation_method") == "model"
     state = str(out.get("state") or "")[:48]

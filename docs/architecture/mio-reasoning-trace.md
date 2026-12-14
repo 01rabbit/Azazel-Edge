@@ -151,8 +151,8 @@ stricter checks in addition:
   `0600` (root:root when run as root) from its first byte
   (`write_private_file`, shared with the trust capsule script). Running it
   again keeps a usable key and narrows the mode. The key is never printed or
-  put on a command line. The installer does not run it: nothing uses the key
-  until a service enables the trace audit (#385).
+  put on a command line. The installer does not run it. The worker uses the key
+  when an operator enables the trace audit (#385).
 - A key is usable only when it is one value of at least 32 characters of
   `[A-Za-z0-9._~+/=-]` after surrounding whitespace is removed, with at least
   8 different characters and none of the markers of a test or example key
@@ -185,7 +185,7 @@ stricter checks in addition:
 
 ### Port for a service (off by default)
 
-`trace_recorder.py` is the port a service will call. Nothing calls it today.
+`trace_recorder.py` provides the recorder used by the opt-in governed worker.
 
 - `load_trace_audit_config(path)` reads `mio.trace_audit_config.v1` JSON
   (`enabled`, `path`, `key_file`, `max_file_bytes`, `max_files`; unknown
@@ -381,3 +381,19 @@ Running the cognitive core and the recorder in a service (#385), with the unit
 that would create the sink directory and hand over the key
 (`LoadCredential=`), and #372/#374 consumers. These need a service owner and,
 for any systemd/installer change, explicit approval.
+
+### Governed model worker
+
+The authorized live model worker reads `/etc/azazel-edge/mio_trace_audit.json`
+on first use. The shipped configuration keeps recording disabled. With recording
+enabled, the pinned AssistantCore hands its validated frame, actual cycle ticket
+and terminal outcome to the minimized recorder before publishing advice. A write
+or projection failure withholds advice. The governance result audit records the
+subsequent publication decision. The worker supplies no Edge decision reference
+unless an authoritative binding exists.
+
+The configured audit directory must exist, belong to the worker and deny group
+and other writes. Preserve the sibling `.epoch.sqlite3` counter with the audit
+store across restarts. It reserves a new coordinator epoch on each worker start.
+Rotation operates on the JSONL files. Configuration changes take effect at the
+next worker restart.
