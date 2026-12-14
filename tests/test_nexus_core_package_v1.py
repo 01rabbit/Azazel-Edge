@@ -97,7 +97,7 @@ class NexusCorePackageV1Tests(unittest.TestCase):
             ROOT, Path(self._tmp.name) / "gateway", architecture=HOST, gateway=True,
         )
         document = json.loads(gateway_manifest.read_text(encoding="utf-8"))
-        self.assertEqual(document["version"], "0.2.2")
+        self.assertEqual(document["version"], "0.2.3")
         self.assertEqual(document["capabilities"], ["gateway_observation_v1"])
         self.assertNotIn("capabilities", self.manifest)
         self.assertEqual(other.read_bytes(), self.archive.read_bytes())
