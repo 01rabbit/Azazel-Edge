@@ -1,6 +1,7 @@
 """Explicit v4 enforcing observer entry; no legacy bootstrap or self-stat read."""
 
 from contextlib import contextmanager
+import ctypes
 import json
 import os
 from pathlib import Path
@@ -170,6 +171,19 @@ class LoadPhaseRecording(phase.PhaseRecording):
             | os.O_CLOEXEC,
             0o600,
         )
+        # Reserve extents before the first clock bracket. KEEP_SIZE preserves
+        # the exact append-only prefix if the fault arm kills the observer.
+        if sys.platform == "linux":
+            try:
+                reserve = ctypes.CDLL(None, use_errno=True).fallocate
+                reserve.argtypes = (ctypes.c_int, ctypes.c_int, ctypes.c_int64, ctypes.c_int64)
+                if reserve(self.fd, 1, 0, self.max_bytes) != 0:  # FALLOC_FL_KEEP_SIZE
+                    error = ctypes.get_errno()
+                    raise OSError(error, os.strerror(error))
+            except BaseException:
+                os.close(self.fd)
+                self.fd = None
+                raise
         self._append(
             "header",
             dict(
