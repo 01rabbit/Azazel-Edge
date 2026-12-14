@@ -14,6 +14,11 @@ assert.equal(build({evidence:{alert_queues:{now:{count:0,items:[]}},recent_alert
 assert.equal(build({evidence:{recent_alerts:[]}},1000).recentCount,0);
 assert.equal(rowsOf({}).known,false);
 assert.equal(rowsOf({alert_queues:{now:{items:[]}}}).known,true);
+const incomplete = {evidence:{alert_queues:{now:{items:[],count:0},backlog:{items:[],count:0}}}};
+assert.equal(build(incomplete,1000,1,'watch').queueCoverage,'unavailable');
+assert.equal(build(incomplete,1000,1,'all').queueCoverage,'partial');
+assert.equal(build(incomplete,1000,1,'now').queueCoverage,'complete');
+assert.equal(build({},1000,1,'all').queueCoverage,'unavailable');
 const evidence = {alert_queues:{now:{count:20,items:[{src_ip:'192.0.2.1',risk_score:5,trace_id:'untrusted',sid:42},{src_ip:'192.0.2.2',risk_score:90,decision_trace_id:'bound'}]},watch:{items:[{src_ip:'192.0.2.3',risk_score:100}]}}};
 const model = build({evidence,boothFocus:{decision:{action:'isolate'},audit:{trace_id:'latest'},safety:{dry_run:true}}},1000,1,'now');
 assert.equal(model.rows.length,2);

@@ -2275,6 +2275,7 @@ def _dashboard_alert_queues_payload(state: Dict[str, Any], recent_alerts: List[D
             "src_ip": str(alert.get("src_ip") or ""),
             "dst_ip": str(alert.get("dst_ip") or ""),
             "sid": _as_int(alert.get("sid"), 0),
+            "decision_trace_id": alert.get("decision_trace_id", ""),
             "risk_score": risk,
             "risk_level": str(alert.get("risk_level") or ""),
             "attack_type": str(alert.get("attack_type") or ""),

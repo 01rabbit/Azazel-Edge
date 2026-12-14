@@ -240,6 +240,8 @@ def test_the_bundle_carries_the_traces_of_the_alerts_it_shows(web, tmp_path, mon
     monkeypatch.setattr(webapp, "_mattermost_ping", lambda: (False, {}))
     body = client.get("/api/dashboard/bundle", headers=VIEWER).get_json()
     assert [a["decision_trace_id"] for a in body["evidence"]["recent_alerts"]] == [trace_of(event), ""]
+    queue = body["evidence"]["alert_queues"]["backlog"]
+    assert [row.get("decision_trace_id") for row in queue["items"]] == [trace_of(event), ""]
     assert [t["trace_id"] for t in body["decision_traces"]["traces"]] == [trace_of(event)]
 
 
