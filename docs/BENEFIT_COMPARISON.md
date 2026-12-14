@@ -39,7 +39,11 @@ must verify those against the frozen registration and run evidence.
 The observation file contains `manifest_sha256` and one receipt per actual run.
 Do not fill in missing runs: they remain in assigned denominators and make the
 comparison inconclusive. Failed or incompletely observed pairs are reported and
-not scored as successful defense. Duplicate IDs, mismatched manifests, nonfinite
+not scored as successful defense. A complete, horizon-verified receipt must
+explicitly contain `protected_goal_seconds`: a numeric elapsed time or `null`
+for verified administrative censoring. Omission is invalid, not evidence that
+the protected objective was never reached. A negative paired time gain is
+retained; a stronger immediate bounded-defense comparator can win. Duplicate IDs, mismatched manifests, nonfinite
 numbers, invalid transaction denominators and absent safety measurements fail
 validation. The report names both comparator arms and all scenario strata.
 
