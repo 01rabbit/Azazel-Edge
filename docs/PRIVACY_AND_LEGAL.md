@@ -61,6 +61,19 @@ Retention tuning:
 | USA | CFAA, ECPA | Network operator monitoring and consent-based operation |
 | International/Humanitarian | IHL context for civilian protection operations | Relief and civilian infrastructure protection rationale |
 
+One deployment, one context:
+- A deployment selects exactly one row of this table as its operating context
+  before it carries traffic, and records which one it selected.
+- The `International/Humanitarian` row and the `Active defense-related
+  security operations context` row cannot both apply to one deployment. The
+  first rests on the protection owed to civilians by the parties to a
+  conflict; the second is an authorization exercised by such a party. A
+  deployment claiming both would be claiming protection from the authority it
+  operates under.
+- An operation run by, hosted by or co-located with armed forces does not
+  acquire the humanitarian row by proximity. Which row applies is the
+  deploying organization's determination, not this repository's.
+
 Important:
 - Legal interpretation must be confirmed by organization counsel.
 - This table is operational guidance, not a legal determination.
