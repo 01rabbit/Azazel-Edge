@@ -98,6 +98,33 @@ To add a new language to the captive portal:
 
 ---
 
+## 5. What this guide does not establish
+
+This guide describes how Azazel-Edge can be deployed. It establishes none of
+the following, and an operation that needs them should obtain them before
+deployment rather than from this document.
+
+- **Not a protection assessment.** Section 2 names refugee registration as a
+  scenario, and section 3 records that IP and MAC addresses are collected by
+  default. A MAC address is a persistent device identifier that can link a
+  person's presence across sites and sessions. The retention baseline and the
+  zeroization workflow in section 3 reduce exposure; they are not a substitute
+  for the deploying organization's own data protection impact assessment,
+  which belongs before this software touches a registration workflow rather
+  than after.
+- **Not neutrality, and not endorsement.** Nothing here states or implies a
+  relationship with any humanitarian organization, or that deploying this
+  software is consistent with an organization's own civil-military policy.
+  The project is MIT-licensed and cannot restrict who else deploys it;
+  whether that matters to an operation is that operation's determination.
+- **Not a legal basis.** The basis is selected per deployment under
+  [PRIVACY_AND_LEGAL.md](PRIVACY_AND_LEGAL.md) §3, which also records which
+  operating contexts cannot be combined.
+- **Not a support commitment.** Section 4 already states that no commercial
+  support contract is provided.
+
+---
+
 ## Supplementary (日本語)
 
 Azazel-Edge は、人道支援現場の一時ネットワーク運用を補助するための
@@ -106,3 +133,8 @@ Azazel-Edge は、人道支援現場の一時ネットワーク運用を補助�
 
 運用時は、監視の告知とデータ取扱いの説明を必ず実施してください。
 ログは既定で短期保持を前提とし、機材返却前には消去手順を適用します。
+
+本書は配備の方法を説明するもので、保護影響評価・中立性・法的根拠のいずれも
+与えるものではありません。難民登録のような業務に用いる場合は、配備の前に
+組織側でデータ保護影響評価を実施してください。適用される法的根拠と、
+組み合わせることのできない運用文脈は `PRIVACY_AND_LEGAL.md` §3 が持ちます。
