@@ -320,9 +320,18 @@ A redirect is executed only when all of these hold; otherwise it is refused
    always refused there. That deployment sets
    `AZAZEL_DECOY_REACHABILITY=evidence`: the probe is skipped and the
    evidence's `ingress_path_check` (step 2: this boot's, fresh, the same
-   interface and port, `reachable`) is the only proof that the decoy
-   answers. Edge then knows no more than that check says, so its strength is
-   the deployment's to state. Unset or `probe`: the probe, as before. Any
+   interface and port, `reachable`) remains required. Edge also checks
+   for a local TCP listener in its own network namespace. The ingress
+   interface must have IPv4 even in evidence mode. An IPv6-only uplink or
+   an inaccessible IPv4 address refuses with
+   `decoy_ingress_interface_has_no_ipv4`. Without a matching LISTEN row
+   in the first 256 KiB of either TCP table, the reason is
+   `decoy_listener_unconfirmed`. A matching IPv4 address or a wildcard
+   socket is only a necessary condition. It cannot prove process identity,
+   dual-stack behavior, service health or continuity after the sample.
+   Do not change namespaces or grant new privileges to bypass refusal.
+   Confirm independent origin containment before deployment.
+   Unset or `probe`: the probe, as before. Any
    other value (empty included): every redirect is refused with
    `decoy_reachability_mode_invalid`. The startup `azazel-edge-core safety:`
    line shows `decoy_reachability=` `probe`, `evidence` or
