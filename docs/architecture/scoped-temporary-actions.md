@@ -592,3 +592,12 @@ Require owner-approved authenticated evidence, scope and generation binding,
 revalidation at commit and renewal, disjoint dependency evidence, two fresh
 pinned protected-plane sessions and a local recovery path before lifting this
 hold. A lost lease condition requires separate owner-bound reconciliation.
+
+The startup line `azazel-edge-core management` reports configured scope only.
+`outside_profile` means the probe profile has no continuity veto.
+`invalid_profile` and `invalid_inventory` require investigation.
+`all_ports_held` means at least one unscoped management entry.
+`management_ports_held` means explicitly scoped declarations plus fixed
+management ports. Neither reports live enforcement, verified containment,
+a working protected endpoint or a release. The independent path field is
+always unverified. This line must never be consumed as an authorization.

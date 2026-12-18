@@ -1162,6 +1162,25 @@ fn execution_safety_refusal(
     Ok(event_epoch)
 }
 
+// Fixed vocabulary only. This describes configured scope, never observed access.
+fn management_guard_scope(cfg: &Config) -> &'static str {
+    match cfg.decoy_reachability {
+        safety::DecoyReachability::Probe => return "outside_profile",
+        safety::DecoyReachability::Invalid(_) => return "invalid_profile",
+        safety::DecoyReachability::Evidence => {}
+    }
+    if cfg.protected.ready_for_execution().is_err() {
+        return "invalid_inventory";
+    }
+    // Port zero cannot be declared. It detects an unscoped entry without
+    // listing any ingress, address, name or operator-defined port.
+    if management_port(cfg, 0) {
+        "all_ports_held"
+    } else {
+        "management_ports_held"
+    }
+}
+
 fn management_port(cfg: &Config, port: u16) -> bool {
     if matches!(port, 22 | 8443) {
         return true;
@@ -2770,6 +2789,11 @@ fn main() {
         release::MAX_ACTIVE_LEASES,
         cfg.decoy_evidence_owner.status(),
         cfg.decoy_reachability.status(),
+    );
+
+    eprintln!(
+        "azazel-edge-core management: configured_scope={}, independent_path=unverified",
+        management_guard_scope(&cfg)
     );
 
     // A restart grants nothing: a lease still `prepared` was being applied
@@ -4698,6 +4722,23 @@ mod tests {
         }
         assert!(management_port(&cfg, 2222));
         assert!(!management_port(&cfg, 443));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn management_startup_scope_never_claims_live_access() {
+        let dir = test_dir("guard-scope");
+        let mut cfg = executing_cfg(&dir);
+        assert_eq!(management_guard_scope(&cfg), "outside_profile");
+        cfg.decoy_reachability = safety::DecoyReachability::Invalid("invalid");
+        assert_eq!(management_guard_scope(&cfg), "invalid_profile");
+        cfg.decoy_reachability = safety::DecoyReachability::Evidence;
+        assert_eq!(management_guard_scope(&cfg), "all_ports_held");
+        let scoped = PROTECTED.replace("role: management,", "role: management, ports: [443],");
+        cfg.protected = ProtectedSet::parse(&scoped);
+        assert_eq!(management_guard_scope(&cfg), "management_ports_held");
+        cfg.protected = ProtectedSet::NotConfigured;
+        assert_eq!(management_guard_scope(&cfg), "invalid_inventory");
         let _ = fs::remove_dir_all(dir);
     }
 
