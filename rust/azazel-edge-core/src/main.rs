@@ -1142,7 +1142,6 @@ fn execution_safety_refusal(
     // operator path. This veto is before both durable admission and renewal.
     if matches!(cfg.decoy_reachability, safety::DecoyReachability::Evidence)
         && matches!(action, "redirect" | "throttle")
-        && ev.protocol.eq_ignore_ascii_case("tcp")
         && management_port(cfg, ev.target_port)
     {
         return Err("management_continuity_unverified".to_string());
@@ -1164,13 +1163,13 @@ fn execution_safety_refusal(
 }
 
 fn management_port(cfg: &Config, port: u16) -> bool {
-    if port == 22 {
+    if matches!(port, 22 | 8443) {
         return true;
     }
     match &cfg.protected {
-        ProtectedSet::Loaded(entries, _) => entries
-            .iter()
-            .any(|entry| entry.role == "management" && entry.ports.contains(&port)),
+        ProtectedSet::Loaded(entries, _) => entries.iter().any(|entry| {
+            entry.role == "management" && (entry.ports.is_empty() || entry.ports.contains(&port))
+        }),
         _ => true,
     }
 }
@@ -4691,13 +4690,48 @@ mod tests {
         }
         assert!(fake.applied.lock().unwrap().is_empty());
         assert!(!dir.join("ledger.json").exists());
-        assert!(!management_port(&cfg, 443));
+        assert!(management_port(&cfg, 443));
         if let ProtectedSet::Loaded(entries, _) = &mut cfg.protected {
             for entry in entries.iter_mut().filter(|e| e.role == "management") {
                 entry.ports.push(2222);
             }
         }
         assert!(management_port(&cfg, 2222));
+        assert!(!management_port(&cfg, 443));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn management_inventory_covers_udp_and_unknown_scope() {
+        let dir = test_dir("continuity-inventory");
+        let mut cfg = executing_cfg(&dir);
+        cfg.decoy_reachability = safety::DecoyReachability::Evidence;
+        let fake = FakeApplier::ok();
+        for (protocol, port) in [("TCP", 8443), ("tcp", 2222), ("UDP", 51820)] {
+            let mut ev = fresh_event(3, "203.0.113.14");
+            ev.protocol = protocol.to_string();
+            ev.target_port = port;
+            let out = maybe_enforce_with(&ev, &decide_defense(&ev), &cfg, &fake);
+            assert_eq!(
+                out.metadata["safety"]["gate"],
+                "refused:management_continuity_unverified"
+            );
+        }
+        let scoped = PROTECTED.replace("role: management,", "role: management, ports: [51820],");
+        cfg.protected = ProtectedSet::parse(&scoped);
+        let mut ev = fresh_event(3, "203.0.113.14");
+        ev.protocol = "UDP".to_string();
+        ev.target_port = 51820;
+        let out = maybe_enforce_with(&ev, &decide_defense(&ev), &cfg, &fake);
+        assert_eq!(
+            out.metadata["safety"]["gate"],
+            "refused:management_continuity_unverified"
+        );
+        assert!(fake.applied.lock().unwrap().is_empty());
+        assert!(management_port(&cfg, 8443));
+        ev.target_port = 123;
+        let other = maybe_enforce_with(&ev, &decide_defense(&ev), &cfg, &fake);
+        assert_eq!(other.result, "applied");
         let _ = fs::remove_dir_all(dir);
     }
 

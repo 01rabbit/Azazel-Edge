@@ -573,11 +573,14 @@ defaults, not measured on the target hardware.
 
 ## Management continuity review (#675, Nexus #653)
 
-Review branch only. **Do not deploy.** In evidence mode only, TCP redirects and
-throttles for SSH (22) and ports explicitly named on management entries are
-refused before lease preparation or extension. Earlier safety refusals take
-precedence. Portless management entries keep their existing network protection.
-Other ports must be inventoried before deployment. The veto does not identify
+Review branch only. **Do not deploy.** In evidence mode, redirects and throttles
+on SSH (22), the console (8443) and every explicitly declared management port
+are refused before lease preparation or extension, including UDP. Earlier safety
+refusals take precedence. An unscoped management entry means any port and holds
+all new restrictions and renewals in this profile. The rollback worker stays
+active. Never narrow a protected network declaration to bypass this hold.
+This intentionally blocks deployment until a complete independent inventory
+and an approved continuity source exist. The veto does not identify
 a human, whitelist a client, delete existing rules or establish WAN isolation.
 Probe mode does not provide this guard. Changing profile is not recovery.
 
