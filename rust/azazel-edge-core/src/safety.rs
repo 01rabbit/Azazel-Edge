@@ -589,8 +589,8 @@ impl DecoyReachability {
 fn listener_veto(iface: &str, port: u16) -> Result<(), String> {
     use std::io::Read;
 
-    let addr = interface_ipv4(iface)
-        .ok_or_else(|| "decoy_ingress_interface_has_no_ipv4".to_string())?;
+    let addr =
+        interface_ipv4(iface).ok_or_else(|| "decoy_ingress_interface_has_no_ipv4".to_string())?;
     for path in ["/proc/net/tcp", "/proc/net/tcp6"] {
         let mut table = String::new();
         if let Ok(file) = std::fs::File::open(path) {
