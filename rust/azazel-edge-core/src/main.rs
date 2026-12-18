@@ -4805,14 +4805,11 @@ mod tests {
             "refused:decoy_unreachable"
         );
 
-        // A deployment whose firewall drops contact that bypassed the
-        // redirect selects the evidence: the ingress path check stands in
-        // for the probe, so the closed port no longer refuses here (a later
-        // check, or the apply, decides).
+        // Even valid evidence cannot override a missing listener.
         cfg.decoy_reachability = safety::DecoyReachability::Evidence;
         let outcome = maybe_enforce_with(&ev, &decision, &cfg, &FakeApplier::ok());
-        assert_ne!(
-            outcome.metadata["safety"]["gate"], "refused:decoy_unreachable",
+        assert_eq!(
+            outcome.metadata["safety"]["gate"], "refused:decoy_listener_unconfirmed",
             "{outcome:?}"
         );
         // An unknown setting refuses every redirect.
