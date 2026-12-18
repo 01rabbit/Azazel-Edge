@@ -1136,6 +1136,18 @@ fn execution_safety_refusal(
         )?;
         cfg.decoy_reachability
             .check(&cfg.defense_iface, decoy_port)?;
+    }
+    // The Nexus evidence profile has no authenticated continuity issuer yet.
+    // Neither a reachable decoy nor a declared network proves an independent
+    // operator path. This veto is before both durable admission and renewal.
+    if matches!(cfg.decoy_reachability, safety::DecoyReachability::Evidence)
+        && matches!(action, "redirect" | "throttle")
+        && ev.protocol.eq_ignore_ascii_case("tcp")
+        && management_port(cfg, ev.target_port)
+    {
+        return Err("management_continuity_unverified".to_string());
+    }
+    if action == "redirect" {
         // Releasing a redirect ends the connections it redirected through
         // conntrack; without the tool a redirect could not be fully undone.
         release::resolve_trusted_binary("conntrack")
@@ -1149,6 +1161,18 @@ fn execution_safety_refusal(
         }
     }
     Ok(event_epoch)
+}
+
+fn management_port(cfg: &Config, port: u16) -> bool {
+    if port == 22 {
+        return true;
+    }
+    match &cfg.protected {
+        ProtectedSet::Loaded(entries, _) => entries
+            .iter()
+            .any(|entry| entry.role == "management" && entry.ports.contains(&port)),
+        _ => true,
+    }
 }
 
 fn maybe_enforce_with<A: Applier>(
@@ -4650,6 +4674,54 @@ mod tests {
     }
 
     #[test]
+    fn evidence_profile_holds_ssh_without_touching_the_ledger() {
+        let dir = test_dir("continuity");
+        let mut cfg = executing_cfg(&dir);
+        cfg.decoy_reachability = safety::DecoyReachability::Evidence;
+        let fake = FakeApplier::ok();
+        for source in ["203.0.113.1", "203.0.113.2", "203.0.113.1"] {
+            let ev = fresh_event(3, source);
+            let out = maybe_enforce_with(&ev, &decide_defense(&ev), &cfg, &fake);
+            assert_eq!(out.result, "planned_not_applied");
+            assert_eq!(
+                out.metadata["safety"]["gate"],
+                "refused:management_continuity_unverified"
+            );
+            assert_eq!(out.executed_count, 0);
+        }
+        assert!(fake.applied.lock().unwrap().is_empty());
+        assert!(!dir.join("ledger.json").exists());
+        assert!(!management_port(&cfg, 443));
+        if let ProtectedSet::Loaded(entries, _) = &mut cfg.protected {
+            for entry in entries.iter_mut().filter(|e| e.role == "management") {
+                entry.ports.push(2222);
+            }
+        }
+        assert!(management_port(&cfg, 2222));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn continuity_loss_prevents_renewal_without_deleting_the_lease() {
+        let dir = test_dir("continuity-renew");
+        let mut cfg = executing_cfg(&dir);
+        let ev = fresh_event(3, "203.0.113.13");
+        let first = maybe_enforce_with(&ev, &decide_defense(&ev), &cfg, &FakeApplier::ok());
+        assert_eq!(first.result, "applied");
+        let prior = fs::read(&cfg.defense_release_ledger_path).unwrap();
+        cfg.decoy_reachability = safety::DecoyReachability::Evidence;
+        let mut again = fresh_event(3, "203.0.113.13");
+        again.sid = 49_999;
+        let out = maybe_enforce_with(&again, &decide_defense(&again), &cfg, &FakeApplier::ok());
+        assert_eq!(
+            out.metadata["safety"]["gate"],
+            "refused:management_continuity_unverified"
+        );
+        assert_eq!(fs::read(&cfg.defense_release_ledger_path).unwrap(), prior);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn a_new_alert_for_a_held_flow_extends_its_lease_within_the_edge_bounds() {
         let dir = test_dir("ext");
         let cfg = executing_cfg(&dir);
@@ -4812,6 +4884,14 @@ mod tests {
             outcome.metadata["safety"]["gate"], "refused:decoy_listener_unconfirmed",
             "{outcome:?}"
         );
+        cfg.redirect_policy.as_mut().unwrap().prepared_ports = HashMap::from([(22_u16, port)]);
+        write_decoy_evidence(&cfg, &[port], &boot);
+        let outcome = maybe_enforce_with(&ev, &decision, &cfg, &FakeApplier::ok());
+        assert_eq!(
+            outcome.metadata["safety"]["gate"],
+            "refused:management_continuity_unverified"
+        );
+        assert_eq!(outcome.executed_count, 0);
         // An unknown setting refuses every redirect.
         cfg.decoy_reachability = safety::DecoyReachability::Invalid("unknown_value");
         let outcome = maybe_enforce_with(&ev, &decision, &cfg, &FakeApplier::ok());

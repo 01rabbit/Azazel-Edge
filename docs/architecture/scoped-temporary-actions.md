@@ -570,3 +570,22 @@ Recorded by the orchestrator as delegated technical decisions:
 
 Still not measured: the strength values and bounds are engineering
 defaults, not measured on the target hardware.
+
+## Management continuity review (#675, Nexus #653)
+
+Review branch only. **Do not deploy.** In evidence mode only, TCP redirects and
+throttles for SSH (22) and ports explicitly named on management entries are
+refused before lease preparation or extension. Earlier safety refusals take
+precedence. Portless management entries keep their existing network protection.
+Other ports must be inventoried before deployment. The veto does not identify
+a human, whitelist a client, delete existing rules or establish WAN isolation.
+Probe mode does not provide this guard. Changing profile is not recovery.
+
+There is no approved continuity issuer. Consequently the veto currently holds
+even for hostile traffic on these ports. Without independently verified origin
+containment that could leave a real service accessible. This is a release blocker,
+not an operating workaround. No fallback rule or production success path is added.
+Require owner-approved authenticated evidence, scope and generation binding,
+revalidation at commit and renewal, disjoint dependency evidence, two fresh
+pinned protected-plane sessions and a local recovery path before lifting this
+hold. A lost lease condition requires separate owner-bound reconciliation.
