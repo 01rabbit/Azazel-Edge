@@ -28,7 +28,7 @@ INTERVAL = 0.25
 PROTECTED = """protected_flows:
   version: 1
   entries:
-    - {name: legit, role: management, network: 10.91.2.2/32}
+    - {name: legit, role: management, network: 10.91.2.2/32, ports: [22, 8443]}
     - {name: expert, role: expert_contact, network: 203.0.113.9/32}
   roles_not_applicable:
     - {role: mission, approved_by: closed-lab, reason: no mission asset in this isolated trial}

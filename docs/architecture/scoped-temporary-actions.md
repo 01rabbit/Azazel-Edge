@@ -601,3 +601,11 @@ The startup line `azazel-edge-core management` reports configured scope only.
 management ports. Neither reports live enforcement, verified containment,
 a working protected endpoint or a release. The independent path field is
 always unverified. This line must never be consumed as an authorization.
+
+The synthetic network measurement and systemd plan fixtures declare the
+same management ports so they exercise an unrelated service. Source-side
+protection still covers the complete management source. An existing signed
+plan or evidence belongs to its original policy digest. Never relabel it
+as a run against these changed inputs. Any new signed measurement requires
+separate review and authorization. These fixture declarations must not be
+copied into production to bypass a hold.

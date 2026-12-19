@@ -240,7 +240,7 @@ class Assets:
         self.eve.write_text("")
         protected = self.work / "protected.yaml"
         protected.write_text("protected_flows:\n  version: 1\n  entries:\n"
-                             "    - {name: legit, role: management, network: 10.91.2.2/32}\n"
+                             "    - {name: legit, role: management, network: 10.91.2.2/32, ports: [22, 8443]}\n"
                              "    - {name: expert, role: expert_contact, network: 203.0.113.9/32}\n"
                              "  roles_not_applicable:\n"
                              "    - {role: mission, approved_by: local-lab, reason: no mission asset in this isolated trial}\n")
