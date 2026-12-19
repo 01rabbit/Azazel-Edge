@@ -320,9 +320,18 @@ A redirect is executed only when all of these hold; otherwise it is refused
    always refused there. That deployment sets
    `AZAZEL_DECOY_REACHABILITY=evidence`: the probe is skipped and the
    evidence's `ingress_path_check` (step 2: this boot's, fresh, the same
-   interface and port, `reachable`) is the only proof that the decoy
-   answers. Edge then knows no more than that check says, so its strength is
-   the deployment's to state. Unset or `probe`: the probe, as before. Any
+   interface and port, `reachable`) remains required. Edge also checks
+   for a local TCP listener in its own network namespace. The ingress
+   interface must have IPv4 even in evidence mode. An IPv6-only uplink or
+   an inaccessible IPv4 address refuses with
+   `decoy_ingress_interface_has_no_ipv4`. Without a matching LISTEN row
+   in the first 256 KiB of either TCP table, the reason is
+   `decoy_listener_unconfirmed`. A matching IPv4 address or a wildcard
+   socket is only a necessary condition. It cannot prove process identity,
+   dual-stack behavior, service health or continuity after the sample.
+   Do not change namespaces or grant new privileges to bypass refusal.
+   Confirm independent origin containment before deployment.
+   Unset or `probe`: the probe, as before. Any
    other value (empty included): every redirect is refused with
    `decoy_reachability_mode_invalid`. The startup `azazel-edge-core safety:`
    line shows `decoy_reachability=` `probe`, `evidence` or
@@ -561,3 +570,42 @@ Recorded by the orchestrator as delegated technical decisions:
 
 Still not measured: the strength values and bounds are engineering
 defaults, not measured on the target hardware.
+
+## Management continuity review (#675, Nexus #653)
+
+Review branch only. **Do not deploy.** Across all modes, redirects and throttles
+on SSH (22), the console (8443) and every explicitly declared management port
+are refused before lease preparation or extension, including UDP. Earlier safety
+refusals take precedence. An unscoped management entry means any port and holds
+all new restrictions and renewals. The rollback worker stays
+active. Never narrow a protected network declaration to bypass this hold.
+This intentionally blocks deployment until a complete independent inventory
+and an approved continuity source exist. The veto does not identify
+a human, whitelist a client, delete existing rules or establish WAN isolation.
+The veto precedes listener checks and probes, including when the mode is
+missing or invalid. Changing reachability cannot authorize a management flow.
+
+There is no approved continuity issuer. Consequently the veto currently holds
+even for hostile traffic on these ports. Without independently verified origin
+containment that could leave a real service accessible. This is a release blocker,
+not an operating workaround. No fallback rule or production success path is added.
+Require owner-approved authenticated evidence, scope and generation binding,
+revalidation at commit and renewal, disjoint dependency evidence, two fresh
+pinned protected-plane sessions and a local recovery path before lifting this
+hold. A lost lease condition requires separate owner-bound reconciliation.
+
+The startup line `azazel-edge-core management` reports configured scope only.
+`invalid_profile` and `invalid_inventory` require investigation.
+`all_ports_held` means at least one unscoped management entry.
+`management_ports_held` means explicitly scoped declarations plus fixed
+management ports. Neither reports live enforcement, verified containment,
+a working protected endpoint or a release. The independent path field is
+always unverified. This line must never be consumed as an authorization.
+
+The synthetic network measurement and systemd plan fixtures declare the
+same management ports so they exercise an unrelated service. Source-side
+protection still covers the complete management source. An existing signed
+plan or evidence belongs to its original policy digest. Never relabel it
+as a run against these changed inputs. Any new signed measurement requires
+separate review and authorization. These fixture declarations must not be
+copied into production to bypass a hold.

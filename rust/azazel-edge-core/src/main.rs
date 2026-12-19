@@ -1117,6 +1117,12 @@ fn execution_safety_refusal(
 ) -> Result<f64, String> {
     cfg.protected.ready_for_execution()?;
     let event_epoch = safety::alert_freshness(&ev.ts, now.wall_epoch)?;
+    // Reachability describes the diversion target, not operator continuity.
+    // Veto before any probe, durable admission or extension, even if the
+    // environment setting was lost or the selected mode is invalid.
+    if matches!(action, "redirect" | "throttle") && management_port(cfg, ev.target_port) {
+        return Err("management_continuity_unverified".to_string());
+    }
     if action == "redirect" {
         let (path, max_age) = match &cfg.redirect_policy {
             Some(policy) => (
@@ -1136,6 +1142,8 @@ fn execution_safety_refusal(
         )?;
         cfg.decoy_reachability
             .check(&cfg.defense_iface, decoy_port)?;
+    }
+    if action == "redirect" {
         // Releasing a redirect ends the connections it redirected through
         // conntrack; without the tool a redirect could not be fully undone.
         release::resolve_trusted_binary("conntrack")
@@ -1149,6 +1157,36 @@ fn execution_safety_refusal(
         }
     }
     Ok(event_epoch)
+}
+
+// Fixed vocabulary only. This describes configured scope, never observed access.
+fn management_guard_scope(cfg: &Config) -> &'static str {
+    match cfg.decoy_reachability {
+        safety::DecoyReachability::Probe | safety::DecoyReachability::Evidence => {}
+        safety::DecoyReachability::Invalid(_) => return "invalid_profile",
+    }
+    if cfg.protected.ready_for_execution().is_err() {
+        return "invalid_inventory";
+    }
+    // Port zero cannot be declared. It detects an unscoped entry without
+    // listing any ingress, address, name or operator-defined port.
+    if management_port(cfg, 0) {
+        "all_ports_held"
+    } else {
+        "management_ports_held"
+    }
+}
+
+fn management_port(cfg: &Config, port: u16) -> bool {
+    if matches!(port, 22 | 8443) {
+        return true;
+    }
+    match &cfg.protected {
+        ProtectedSet::Loaded(entries, _) => entries.iter().any(|entry| {
+            entry.role == "management" && (entry.ports.is_empty() || entry.ports.contains(&port))
+        }),
+        _ => true,
+    }
 }
 
 fn maybe_enforce_with<A: Applier>(
@@ -2749,6 +2787,11 @@ fn main() {
         cfg.decoy_reachability.status(),
     );
 
+    eprintln!(
+        "azazel-edge-core management: configured_scope={}, independent_path=unverified",
+        management_guard_scope(&cfg)
+    );
+
     // A restart grants nothing: a lease still `prepared` was being applied
     // when the previous process stopped and was never confirmed, so it is
     // released now, before any alert is read. Then due release work is
@@ -3496,9 +3539,9 @@ mod tests {
         .unwrap();
         due.status = "active".to_string();
         prepare_release_task(&ledger, &due).unwrap();
-        let mut cfg = executing_cfg(&dir);
+        let mut cfg = web_test_cfg(&dir);
         cfg.defense_release_ledger_path = ledger.clone();
-        let ev = fresh_event(3, "203.0.113.50");
+        let ev = web_test_event(3, "203.0.113.50");
         let decision = decide_defense(&ev);
         let applying = {
             let cfg = cfg.clone();
@@ -4364,6 +4407,53 @@ mod tests {
         cfg
     }
 
+    // Positive enforcement fixtures must exercise a genuinely unrelated
+    // service. Keep the unscoped default for refusal tests.
+    fn web_test_cfg(dir: &Path) -> Config {
+        let mut cfg = executing_cfg(dir);
+        let scoped = PROTECTED.replace("role: management,", "role: management, ports: [2222],");
+        cfg.protected = ProtectedSet::parse(&scoped);
+        cfg
+    }
+
+    fn web_test_event(severity: u8, src: &str) -> NormalizedEvent {
+        let mut ev = fresh_event(severity, src);
+        ev.target_port = 80;
+        ev
+    }
+
+    #[test]
+    fn management_guard_precedes_reachability_in_every_mode() {
+        let dir = test_dir("guard-modes");
+        let mut cfg = web_test_cfg(&dir);
+        for mode in [
+            safety::DecoyReachability::resolve(None),
+            safety::DecoyReachability::Probe,
+            safety::DecoyReachability::Evidence,
+            safety::DecoyReachability::Invalid("invalid"),
+        ] {
+            cfg.decoy_reachability = mode;
+            for port in [22, 8443, 2222] {
+                let mut ev = fresh_event(3, "203.0.113.14");
+                ev.target_port = port;
+                for action in ["throttle", "redirect"] {
+                    let now = LeaseNow::wall_only(now_epoch());
+                    assert_eq!(
+                        execution_safety_refusal(&ev, action, 0, &cfg, &now),
+                        Err("management_continuity_unverified".to_string())
+                    );
+                }
+            }
+            let ev = fresh_event(3, "203.0.113.14");
+            let fake = FakeApplier::ok();
+            let outcome = maybe_enforce_with(&ev, &decide_defense(&ev), &cfg, &fake);
+            assert_eq!(outcome.executed_count, 0);
+            assert!(fake.applied.lock().unwrap().is_empty());
+            assert!(!dir.join("ledger.json").exists());
+        }
+        let _ = fs::remove_dir_all(dir);
+    }
+
     fn test_dir(tag: &str) -> std::path::PathBuf {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let dir = std::env::temp_dir().join(format!(
@@ -4528,7 +4618,8 @@ mod tests {
         // another port, is restricted, and only that flow.
         let mut other_port = fresh_event(3, "203.0.113.9");
         other_port.dst_ip = "198.51.100.7".to_string();
-        other_port.target_port = 8443;
+        other_port.target_port = 8080;
+        let cfg = web_test_cfg(&dir);
         let applier = FakeApplier::ok();
         let outcome = maybe_enforce_with(&other_port, &decide_defense(&other_port), &cfg, &applier);
         assert_eq!(outcome.result, "applied", "{outcome:?}");
@@ -4536,7 +4627,7 @@ mod tests {
         assert_eq!(applier.applied().len(), 1);
         assert!(applier.applied()[0]
             .join(" ")
-            .contains("ip saddr 203.0.113.9 ip daddr 198.51.100.7 tcp dport 8443 limit rate over"));
+            .contains("ip saddr 203.0.113.9 ip daddr 198.51.100.7 tcp dport 8080 limit rate over"));
         assert_eq!(outcome.metadata["release_ledger_state"], "active");
         let _ = fs::remove_dir_all(&dir);
     }
@@ -4617,13 +4708,13 @@ mod tests {
             ),
         ];
         for (n, (apply, readback, result, error)) in cases.into_iter().enumerate() {
-            let cfg = executing_cfg(&dir);
+            let cfg = web_test_cfg(&dir);
             let mut cfg = cfg;
             cfg.defense_release_ledger_path = dir
                 .join(format!("l{}.json", n))
                 .to_string_lossy()
                 .into_owned();
-            let ev = fresh_event(3, "203.0.113.12");
+            let ev = web_test_event(3, "203.0.113.12");
             let applier = FakeApplier {
                 applied: Mutex::new(Vec::new()),
                 apply_result: apply,
@@ -4650,15 +4741,116 @@ mod tests {
     }
 
     #[test]
+    fn evidence_profile_holds_ssh_without_touching_the_ledger() {
+        let dir = test_dir("continuity");
+        let mut cfg = executing_cfg(&dir);
+        cfg.decoy_reachability = safety::DecoyReachability::Evidence;
+        let fake = FakeApplier::ok();
+        for source in ["203.0.113.1", "203.0.113.2", "203.0.113.1"] {
+            let ev = fresh_event(3, source);
+            let out = maybe_enforce_with(&ev, &decide_defense(&ev), &cfg, &fake);
+            assert_eq!(out.result, "planned_not_applied");
+            assert_eq!(
+                out.metadata["safety"]["gate"],
+                "refused:management_continuity_unverified"
+            );
+            assert_eq!(out.executed_count, 0);
+        }
+        assert!(fake.applied.lock().unwrap().is_empty());
+        assert!(!dir.join("ledger.json").exists());
+        assert!(management_port(&cfg, 443));
+        if let ProtectedSet::Loaded(entries, _) = &mut cfg.protected {
+            for entry in entries.iter_mut().filter(|e| e.role == "management") {
+                entry.ports.push(2222);
+            }
+        }
+        assert!(management_port(&cfg, 2222));
+        assert!(!management_port(&cfg, 443));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn management_startup_scope_never_claims_live_access() {
+        let dir = test_dir("guard-scope");
+        let mut cfg = executing_cfg(&dir);
+        assert_eq!(management_guard_scope(&cfg), "all_ports_held");
+        cfg.decoy_reachability = safety::DecoyReachability::Invalid("invalid");
+        assert_eq!(management_guard_scope(&cfg), "invalid_profile");
+        cfg.decoy_reachability = safety::DecoyReachability::Evidence;
+        assert_eq!(management_guard_scope(&cfg), "all_ports_held");
+        let scoped = PROTECTED.replace("role: management,", "role: management, ports: [443],");
+        cfg.protected = ProtectedSet::parse(&scoped);
+        assert_eq!(management_guard_scope(&cfg), "management_ports_held");
+        cfg.protected = ProtectedSet::NotConfigured;
+        assert_eq!(management_guard_scope(&cfg), "invalid_inventory");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn management_inventory_covers_udp_and_unknown_scope() {
+        let dir = test_dir("continuity-inventory");
+        let mut cfg = executing_cfg(&dir);
+        cfg.decoy_reachability = safety::DecoyReachability::Evidence;
+        let fake = FakeApplier::ok();
+        for (protocol, port) in [("TCP", 8443), ("tcp", 2222), ("UDP", 51820)] {
+            let mut ev = fresh_event(3, "203.0.113.14");
+            ev.protocol = protocol.to_string();
+            ev.target_port = port;
+            let out = maybe_enforce_with(&ev, &decide_defense(&ev), &cfg, &fake);
+            assert_eq!(
+                out.metadata["safety"]["gate"],
+                "refused:management_continuity_unverified"
+            );
+        }
+        let scoped = PROTECTED.replace("role: management,", "role: management, ports: [51820],");
+        cfg.protected = ProtectedSet::parse(&scoped);
+        let mut ev = fresh_event(3, "203.0.113.14");
+        ev.protocol = "UDP".to_string();
+        ev.target_port = 51820;
+        let out = maybe_enforce_with(&ev, &decide_defense(&ev), &cfg, &fake);
+        assert_eq!(
+            out.metadata["safety"]["gate"],
+            "refused:management_continuity_unverified"
+        );
+        assert!(fake.applied.lock().unwrap().is_empty());
+        assert!(management_port(&cfg, 8443));
+        ev.target_port = 123;
+        let other = maybe_enforce_with(&ev, &decide_defense(&ev), &cfg, &fake);
+        assert_eq!(other.result, "applied");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn continuity_loss_prevents_renewal_without_deleting_the_lease() {
+        let dir = test_dir("continuity-renew");
+        let mut cfg = web_test_cfg(&dir);
+        let ev = web_test_event(3, "203.0.113.13");
+        let first = maybe_enforce_with(&ev, &decide_defense(&ev), &cfg, &FakeApplier::ok());
+        assert_eq!(first.result, "applied");
+        let prior = fs::read(&cfg.defense_release_ledger_path).unwrap();
+        // An inventory change now puts this same web flow in scope.
+        cfg.protected = ProtectedSet::parse(PROTECTED);
+        let mut again = web_test_event(3, "203.0.113.13");
+        again.sid = 49_999;
+        let out = maybe_enforce_with(&again, &decide_defense(&again), &cfg, &FakeApplier::ok());
+        assert_eq!(
+            out.metadata["safety"]["gate"],
+            "refused:management_continuity_unverified"
+        );
+        assert_eq!(fs::read(&cfg.defense_release_ledger_path).unwrap(), prior);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn a_new_alert_for_a_held_flow_extends_its_lease_within_the_edge_bounds() {
         let dir = test_dir("ext");
-        let cfg = executing_cfg(&dir);
-        let first = fresh_event(3, "203.0.113.13");
+        let cfg = web_test_cfg(&dir);
+        let first = web_test_event(3, "203.0.113.13");
         let applier = FakeApplier::ok();
         let outcome = maybe_enforce_with(&first, &decide_defense(&first), &cfg, &applier);
         assert_eq!(outcome.result, "applied");
         // An immediate re-alert asks for nothing longer: already held.
-        let mut again = fresh_event(3, "203.0.113.13");
+        let mut again = web_test_event(3, "203.0.113.13");
         again.sid = 49_999;
         let outcome = maybe_enforce_with(&again, &decide_defense(&again), &cfg, &FakeApplier::ok());
         assert_eq!(outcome.result, "already_held", "{outcome:?}");
@@ -4666,7 +4858,7 @@ mod tests {
         for n in 0..(release::MAX_LEASE_EXTENSIONS + 2) {
             // The held lease is near its end when the next alert comes.
             shorten_held_lease(&cfg, 20.0);
-            let mut ev = fresh_event(3, "203.0.113.13");
+            let mut ev = web_test_event(3, "203.0.113.13");
             ev.sid = 50_000 + n as u64; // another alert of the same flow
             let applier = FakeApplier::ok();
             let outcome = maybe_enforce_with(&ev, &decide_defense(&ev), &cfg, &applier);
@@ -4718,8 +4910,8 @@ mod tests {
     #[test]
     fn a_replayed_alert_is_refused_and_never_applied_twice() {
         let dir = test_dir("replay");
-        let cfg = executing_cfg(&dir);
-        let ev = fresh_event(3, "203.0.113.14");
+        let cfg = web_test_cfg(&dir);
+        let ev = web_test_event(3, "203.0.113.14");
         let applier = FakeApplier::ok();
         assert_eq!(
             maybe_enforce_with(&ev, &decide_defense(&ev), &cfg, &applier).result,
@@ -4755,14 +4947,14 @@ mod tests {
     fn a_redirect_runs_only_with_this_boots_separation_evidence_and_a_reachable_decoy() {
         let _probe_test_guard = safety::lock_probe_tests();
         let dir = test_dir("decoy");
-        let mut cfg = executing_cfg(&dir);
+        let mut cfg = web_test_cfg(&dir);
         // The decoy is probed where `nft redirect` delivers: the ingress
         // interface's address (here lo, 127.0.0.1).
         cfg.defense_iface = "lo".to_string();
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
-        cfg.redirect_policy.as_mut().unwrap().prepared_ports = HashMap::from([(22_u16, port)]);
-        let ev = fresh_event(2, "203.0.113.15");
+        cfg.redirect_policy.as_mut().unwrap().prepared_ports = HashMap::from([(80_u16, port)]);
+        let ev = web_test_event(2, "203.0.113.15");
         let decision = decide_defense(&ev);
         assert_eq!(decision.action, "redirect");
         let boot = LeaseNow::read(now_epoch()).boot_id.unwrap_or_default();
@@ -4797,7 +4989,7 @@ mod tests {
             .local_addr()
             .unwrap()
             .port();
-        cfg.redirect_policy.as_mut().unwrap().prepared_ports = HashMap::from([(22_u16, closed)]);
+        cfg.redirect_policy.as_mut().unwrap().prepared_ports = HashMap::from([(80_u16, closed)]);
         write_decoy_evidence(&cfg, &[closed], &boot);
         let outcome = maybe_enforce_with(&ev, &decision, &cfg, &FakeApplier::ok());
         assert_eq!(
@@ -4805,16 +4997,24 @@ mod tests {
             "refused:decoy_unreachable"
         );
 
-        // A deployment whose firewall drops contact that bypassed the
-        // redirect selects the evidence: the ingress path check stands in
-        // for the probe, so the closed port no longer refuses here (a later
-        // check, or the apply, decides).
+        // Even valid evidence cannot override a missing listener.
         cfg.decoy_reachability = safety::DecoyReachability::Evidence;
         let outcome = maybe_enforce_with(&ev, &decision, &cfg, &FakeApplier::ok());
-        assert_ne!(
-            outcome.metadata["safety"]["gate"], "refused:decoy_unreachable",
+        assert_eq!(
+            outcome.metadata["safety"]["gate"], "refused:decoy_listener_unconfirmed",
             "{outcome:?}"
         );
+        cfg.redirect_policy.as_mut().unwrap().prepared_ports = HashMap::from([(80_u16, port)]);
+        write_decoy_evidence(&cfg, &[port], &boot);
+        let prior = cfg.protected.clone();
+        cfg.protected = ProtectedSet::parse(PROTECTED);
+        let outcome = maybe_enforce_with(&ev, &decision, &cfg, &FakeApplier::ok());
+        assert_eq!(
+            outcome.metadata["safety"]["gate"],
+            "refused:management_continuity_unverified"
+        );
+        assert_eq!(outcome.executed_count, 0);
+        cfg.protected = prior;
         // An unknown setting refuses every redirect.
         cfg.decoy_reachability = safety::DecoyReachability::Invalid("unknown_value");
         let outcome = maybe_enforce_with(&ev, &decision, &cfg, &FakeApplier::ok());
@@ -4825,7 +5025,7 @@ mod tests {
         cfg.decoy_reachability = safety::DecoyReachability::Probe;
 
         // Everything holds: applied.
-        cfg.redirect_policy.as_mut().unwrap().prepared_ports = HashMap::from([(22_u16, port)]);
+        cfg.redirect_policy.as_mut().unwrap().prepared_ports = HashMap::from([(80_u16, port)]);
         write_decoy_evidence(&cfg, &[port], &boot);
         let applier = FakeApplier::ok();
         let outcome = maybe_enforce_with(&ev, &decision, &cfg, &applier);
@@ -4869,11 +5069,11 @@ mod tests {
     #[test]
     fn the_held_lease_count_is_capped() {
         let dir = test_dir("cap");
-        let cfg = executing_cfg(&dir);
+        let cfg = web_test_cfg(&dir);
         let mut applied = 0;
         let mut refused = 0;
         for n in 0..(release::MAX_ACTIVE_LEASES + 3) {
-            let ev = fresh_event(3, &format!("203.0.{}.{}", 100 + n / 200, 1 + n % 200));
+            let ev = web_test_event(3, &format!("203.0.{}.{}", 100 + n / 200, 1 + n % 200));
             let outcome = maybe_enforce_with(&ev, &decide_defense(&ev), &cfg, &FakeApplier::ok());
             match outcome.result.as_str() {
                 "applied" => applied += 1,
@@ -4895,20 +5095,24 @@ mod tests {
     #[test]
     fn executed_and_refused_actions_and_releases_are_spooled_whatever_forward_log_says() {
         let dir = test_dir("spool");
-        let mut cfg = executing_cfg(&dir);
+        let mut cfg = web_test_cfg(&dir);
         cfg.forward_log = false;
         cfg.forward_ai = false;
         cfg.event_stdout = StdoutMode::Off;
-        let ev = fresh_event(3, "203.0.113.60");
+        let ev = web_test_event(3, "203.0.113.60");
         let outcome = maybe_enforce_with(&ev, &decide_defense(&ev), &cfg, &FakeApplier::ok());
         assert!(enforcement_evidence_due(&outcome, &cfg));
         let mut dry = cfg.clone();
         dry.defense_dry_run = true;
         assert!(!enforcement_evidence_due(
-            &maybe_enforce(&fresh_event(3, "203.0.113.61"), &decide_defense(&ev), &dry),
+            &maybe_enforce(
+                &web_test_event(3, "203.0.113.61"),
+                &decide_defense(&ev),
+                &dry
+            ),
             &dry
         ));
-        let mut stale = fresh_event(3, "203.0.113.62");
+        let mut stale = web_test_event(3, "203.0.113.62");
         stale.ts = "2020-01-01T00:00:00Z".to_string();
         assert!(enforcement_evidence_due(
             &maybe_enforce_with(&stale, &decide_defense(&stale), &cfg, &FakeApplier::ok()),
@@ -4975,7 +5179,7 @@ mod tests {
     /// destination entry with listed ports is still protected.
     #[test]
     fn a_portless_flow_is_scoped_to_its_protocol_and_never_widened() {
-        let mut ev = fresh_event(3, "203.0.113.21");
+        let mut ev = web_test_event(3, "203.0.113.21");
         ev.protocol = "ICMP".to_string();
         ev.target_port = 0;
         let plan = build_enforcement_plan(&ev, &decide_defense(&ev), "br0", 2222);
@@ -4995,14 +5199,14 @@ mod tests {
                 .contains("ip6 daddr 2001:db8::5 meta l4proto ipv6-icmp")
         );
         let dir = test_dir("re02");
-        let cfg = executing_cfg(&dir);
+        let cfg = web_test_cfg(&dir);
         for (protocol, port, reason) in [
             ("TCP", 0, "target_port_missing"),
             ("UDP", 0, "target_port_missing"),
             ("GRE", 0, "target_protocol_unsupported"),
             ("unknown", 22, "target_protocol_unsupported"),
         ] {
-            let mut bad = fresh_event(3, "203.0.113.22");
+            let mut bad = web_test_event(3, "203.0.113.22");
             bad.protocol = protocol.to_string();
             bad.target_port = port;
             assert!(
@@ -5105,7 +5309,7 @@ mod tests {
     #[test]
     fn an_alert_handled_under_a_v1_ledger_is_refused_after_the_upgrade() {
         let dir = test_dir("re03");
-        let cfg = executing_cfg(&dir);
+        let cfg = web_test_cfg(&dir);
         let now = now_epoch();
         let set_mtime = |at: f64| {
             let file = OpenOptions::new()
@@ -5142,7 +5346,7 @@ mod tests {
             set_mtime(mtime);
         };
         // 1. The alert is older than the v1 file's last write.
-        let mut ev = fresh_event(3, "203.0.113.40");
+        let mut ev = web_test_event(3, "203.0.113.40");
         ev.ts = eve_ts(now - 5.0);
         write_v1(&ev, now - 4.0, now - 3.0);
         let applier = FakeApplier::ok();
@@ -5152,7 +5356,7 @@ mod tests {
         assert!(outcome.errors[0].contains("replay"), "{:?}", outcome.errors);
         // 2. The previous core's clock was stepped back before it wrote: the
         //    mtime is earlier than the alert, the task times are not.
-        let mut ev2 = fresh_event(3, "203.0.113.41");
+        let mut ev2 = web_test_event(3, "203.0.113.41");
         ev2.ts = eve_ts(now - 20.0);
         write_v1(&ev2, now - 15.0, now - 200.0);
         let outcome = maybe_enforce_with(&ev2, &decide_defense(&ev2), &cfg, &FakeApplier::ok());
@@ -5161,7 +5365,7 @@ mod tests {
         //    every boundary), the trace id the previous core gave the alert
         //    is matched -- under any action it may have decided.
         for severity in [1_u8, 3] {
-            let mut ev3 = fresh_event(severity, "203.0.113.42");
+            let mut ev3 = web_test_event(severity, "203.0.113.42");
             ev3.ts = eve_ts(now + 30.0);
             write_v1(&ev3, now - 7200.0, now - 7200.0);
             let applier = FakeApplier::ok();
@@ -5175,7 +5379,7 @@ mod tests {
         }
         // A later, different alert of that flow is admitted; replaying it is
         // refused by its event key.
-        let mut later = fresh_event(3, "203.0.113.42");
+        let mut later = web_test_event(3, "203.0.113.42");
         later.ts = eve_ts(now + 31.0);
         later.sid += 7;
         assert_eq!(
@@ -5243,9 +5447,9 @@ mod tests {
     #[test]
     fn a_flow_in_cooldown_is_notified_only() {
         let dir = test_dir("cooldown");
-        let mut cfg = executing_cfg(&dir);
+        let mut cfg = web_test_cfg(&dir);
         cfg.defense_action_ttl_sec = 900;
-        let ev = fresh_event(1, "203.0.113.80");
+        let ev = web_test_event(1, "203.0.113.80");
         let now = now_epoch();
         let (_, rate, burst) = strength_for(&ev);
         let mut used = release::build_flow_throttle_task(
@@ -5276,7 +5480,7 @@ mod tests {
         );
         assert!(enforcement_evidence_due(&outcome, &cfg));
         // Another flow is not affected.
-        let other = fresh_event(1, "203.0.113.81");
+        let other = web_test_event(1, "203.0.113.81");
         assert_eq!(
             maybe_enforce_with(&other, &decide_defense(&other), &cfg, &FakeApplier::ok()).result,
             "applied"
@@ -5289,8 +5493,8 @@ mod tests {
     #[test]
     fn a_held_flow_reports_the_lease_in_force() {
         let dir = test_dir("held");
-        let cfg = executing_cfg(&dir);
-        let standard = fresh_event(3, "203.0.113.90");
+        let cfg = web_test_cfg(&dir);
+        let standard = web_test_event(3, "203.0.113.90");
         let first = maybe_enforce_with(
             &standard,
             &decide_defense(&standard),
@@ -5298,7 +5502,7 @@ mod tests {
             &FakeApplier::ok(),
         );
         assert_eq!(first.result, "applied");
-        let mut critical = fresh_event(1, "203.0.113.90");
+        let mut critical = web_test_event(1, "203.0.113.90");
         critical.sid += 1;
         let held = maybe_enforce_with(
             &critical,

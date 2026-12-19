@@ -539,7 +539,8 @@ pub const DECOY_REACHABILITY_ENV: &str = "AZAZEL_DECOY_REACHABILITY";
 /// not arrive through the redirect (DNAT) refuses that probe by design; it
 /// selects `Evidence`, and the separation evidence's ingress path check
 /// (this boot's, fresh, the same interface and port, `reachable`, all
-/// already required by `check_decoy_evidence`) is taken as the proof.
+/// already required by `check_decoy_evidence`) remains mandatory. A missing
+/// local listener additionally vetoes the action.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DecoyReachability {
     Probe,
@@ -577,9 +578,61 @@ impl DecoyReachability {
     pub fn check(&self, iface: &str, port: u16) -> Result<(), String> {
         match self {
             DecoyReachability::Probe => decoy_reachable(iface, port),
-            DecoyReachability::Evidence => Ok(()),
+            DecoyReachability::Evidence => listener_veto(iface, port),
             DecoyReachability::Invalid(_) => Err("decoy_reachability_mode_invalid".to_string()),
         }
+    }
+}
+
+// Negative signal only. LISTEN does not prove ownership, dual-stack
+// acceptance, separation, continued availability or a successful handshake.
+fn listener_veto(iface: &str, port: u16) -> Result<(), String> {
+    use std::io::Read;
+
+    let addr =
+        interface_ipv4(iface).ok_or_else(|| "decoy_ingress_interface_has_no_ipv4".to_string())?;
+    for path in ["/proc/net/tcp", "/proc/net/tcp6"] {
+        let mut table = String::new();
+        if let Ok(file) = std::fs::File::open(path) {
+            if file.take(262144).read_to_string(&mut table).is_ok()
+                && listener_present(&table, addr, port)
+            {
+                return Ok(());
+            }
+        }
+    }
+    Err("decoy_listener_unconfirmed".to_string())
+}
+
+fn listener_present(table: &str, addr: std::net::Ipv4Addr, port: u16) -> bool {
+    let local = format!("{:08X}", u32::from_ne_bytes(addr.octets()));
+    let wanted = format!("{port:04X}");
+    table.split_terminator('\n').skip(1).any(|line| {
+        let mut fields = line.split_whitespace();
+        let Some((host, number)) = fields.nth(1).and_then(|s| s.split_once(':')) else {
+            return false;
+        };
+        fields.nth(1) == Some("0A")
+            && port != 0
+            && number == wanted
+            && (host == local || host == "00000000" || host == "00000000000000000000000000000000")
+    })
+}
+
+#[cfg(test)]
+mod listener_tests {
+    use super::listener_present;
+
+    #[test]
+    fn listener_presence_is_specific_to_address_state_and_port() {
+        let addr = std::net::Ipv4Addr::LOCALHOST;
+        let check = |row| listener_present(&format!("header\n{row}\n"), addr, 443);
+        assert!(check("0: 00000000:01BB remote 0A"));
+        assert!(check("0: 00000000000000000000000000000000:01BB remote 0A"));
+        assert!(!check("0: 00000000:01BC remote 0A"));
+        assert!(!check("0: 00000000:01BB remote 01"));
+        assert!(!check("0: FFFFFFFF:01BB remote 0A"));
+        assert!(!check("truncated"));
     }
 }
 
@@ -1339,7 +1392,7 @@ mod tests {
         );
         assert_eq!(
             DecoyReachability::Evidence.check("az-no-such-if0", 1),
-            Ok(())
+            Err("decoy_ingress_interface_has_no_ipv4".to_string())
         );
         assert_eq!(
             DecoyReachability::Invalid("empty").check("lo", 1),

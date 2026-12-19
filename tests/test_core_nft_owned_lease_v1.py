@@ -58,8 +58,8 @@ pytestmark = pytest.mark.skipif(
 THROTTLE_SRC = "198.51.100.71"
 REDIRECT_SRC = "198.51.100.72"
 DEST_IP = "192.0.2.10"
-DEST_PORT = 22
-DECOY_PORT = 12222
+DEST_PORT = 8080
+DECOY_PORT = 18080
 LISTENER = (
     "import socket,time\n"
     "s=socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)\n"
@@ -133,7 +133,7 @@ def _logged_pair(path: Path, field: str):
     if text and not text.endswith("\n"):
         return None
     outcomes = [record[field] for record in records if field in record]
-    return outcomes if len(outcomes) >= 2 else None
+    return outcomes if len(outcomes) >= (3 if field == "enforcement" else 2) else None
 
 
 def _private(path: Path, text: str) -> Path:
@@ -185,7 +185,7 @@ def test_core_applies_reads_back_and_releases_owned_throttle_and_redirect(netns)
         )
         protected = _private(
             work / "protected-flows.yaml",
-            "protected_flows:\n  version: 1\n  entries:\n    - {name: mgmt, role: management, network: 203.0.113.0/28}\n"
+            "protected_flows:\n  version: 1\n  entries:\n    - {name: mgmt, role: management, network: 203.0.113.0/28, ports: [22, 8443]}\n"
             "    - {name: expert, role: expert_contact, network: 203.0.113.20, ports: [443]}\n"
             "  roles_not_applicable:\n    - {role: mission, approved_by: test-lead, reason: no mission link in this test}\n",
         )
@@ -215,6 +215,9 @@ def test_core_applies_reads_back_and_releases_owned_throttle_and_redirect(netns)
         try:
             time.sleep(0.5)
             with eve.open("a", encoding="utf-8") as fh:
+                protected = json.loads(_alert(THROTTLE_SRC, 1, 9100))
+                protected["dest_port"] = 22
+                fh.write(json.dumps(protected) + "\n")
                 fh.write(_alert(THROTTLE_SRC, 1, 9101) + "\n")
                 fh.write(_alert(REDIRECT_SRC, 2, 9102) + "\n")
 
@@ -248,6 +251,11 @@ def test_core_applies_reads_back_and_releases_owned_throttle_and_redirect(netns)
 
             enforced = _wait(lambda: _logged_pair(events, "enforcement"), 10, proc)
             assert enforced is not None, "two completed enforcement records never arrived"
+            assert len(enforced) == 3
+            refused = [o for o in enforced if o["executed_count"] == 0]
+            assert len(refused) == 1
+            assert refused[0]["metadata"]["safety"]["gate"] == "refused:management_continuity_unverified"
+            enforced = [o for o in enforced if o["executed_count"] != 0]
             assert len(enforced) == 2
             for outcome in enforced:
                 assert outcome["mode"] == "enforced" and outcome["result"] == "applied", outcome
