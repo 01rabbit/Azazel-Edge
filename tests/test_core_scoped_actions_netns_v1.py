@@ -202,7 +202,7 @@ class Core:
         self.eve.write_text("", encoding="utf-8")
         protected = _private(work / "protected-flows.yaml", (
             "protected_flows:\n  version: 1\n  entries:\n"
-            "    - {name: mgmt, role: management, network: 10.91.2.0/24}\n"
+            "    - {name: mgmt, role: management, network: 10.91.2.0/24, ports: [22, 8443]}\n"
             "    - {name: expert, role: expert_contact, network: 10.91.4.9, ports: [443]}\n"
             "  roles_not_applicable:\n"
             "    - {role: mission, approved_by: test-lead, reason: no mission link in this lab}\n"
@@ -289,6 +289,15 @@ def test_only_the_attack_flow_is_limited_and_management_and_shaping_survive(topo
             # The reason and the matched entry, in the observe-only shape.
             assert refused["policy_reason"].endswith(":safety_refused:protected_flow:management:mgmt"), refused
             assert "safety" not in refused["metadata"]
+            assert _owned_rules() == []
+
+            # A distinct synthetic source targeting management never creates
+            # a lease, even when the reachability setting is omitted.
+            source = "10.91.1.53"
+            core.alert(source, 3, 9253, port=22)
+            held = core.wait(lambda: _outcome_for(core, source), 10)
+            assert held and held["executed_count"] == 0
+            assert held["metadata"]["safety"]["gate"] == "refused:management_continuity_unverified"
             assert _owned_rules() == []
 
             core.alert(ADDR["atk"], 3, 9202)
