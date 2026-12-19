@@ -118,7 +118,7 @@ def configure():
                 """protected_flows:
   version: 1
   entries:
-    - {name: mgmt, role: management, network: 203.0.113.0/28}
+    - {name: mgmt, role: management, network: 203.0.113.0/28, ports: [22, 8443]}
     - {name: expert, role: expert_contact, network: 203.0.113.20, ports: [443]}
   roles_not_applicable:
     - {role: mission, approved_by: disposable-lab, reason: no mission link in isolated lab}
@@ -130,7 +130,7 @@ def configure():
                 """redirect_policy:
   enabled: true
   prepared_ports:
-    22: 12222
+    8080: 18080
   decoy_evidence_max_age_sec: 600
   decoy_separation_evidence_path: /var/lib/edge400-systemd-lab/native/separation.json
 """,
@@ -144,13 +144,13 @@ def configure():
                         boot_id=g.boot(),
                         observed_epoch=time.time(),
                         separation="network_namespace",
-                        decoy_ports=[12222],
+                        decoy_ports=[18080],
                         ingress_interface="edge0",
                         ingress_path_check=dict(
                             result="reachable",
                             checked_epoch=time.time(),
                             via_interface="edge0",
-                            decoy_ports=[12222],
+                            decoy_ports=[18080],
                         ),
                     )
                 ),
@@ -210,7 +210,7 @@ def connect(source, port):
 
 def reachable():
     try:
-        return connect(OTHER, 12222) == "DECOY"
+        return connect(OTHER, 18080) == "DECOY"
     except subprocess.CalledProcessError:
         return False
 
@@ -218,7 +218,7 @@ def reachable():
 def listeners():
     script = """import socket,selectors
 sel=selectors.DefaultSelector()
-for port,label in [(22,b'REAL'),(12222,b'DECOY')]:
+for port,label in [(8080,b'REAL'),(18080,b'DECOY')]:
  s=socket.socket();s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1);s.bind(('198.18.0.1',port));s.listen();sel.register(s,selectors.EVENT_READ,label)
 while True:
  for key,_ in sel.select():
@@ -237,7 +237,7 @@ def alert(sid, source, severity):
         event_type="alert",
         src_ip=source,
         dest_ip=IP,
-        dest_port=22,
+        dest_port=8080,
         proto="TCP",
         alert=dict(
             signature_id=sid,
@@ -309,7 +309,7 @@ def exercise():
                     event_type="alert",
                     src_ip=SOURCE,
                     dest_ip=IP,
-                    dest_port=22,
+                    dest_port=8080,
                     proto="TCP",
                     alert=dict(severity=1, signature_id=900000),
                 )
@@ -380,7 +380,7 @@ def exercise():
     listener = listeners()
     try:
         g.wait_for(reachable)
-        assert connect(OTHER, 22) == "REAL"
+        assert connect(OTHER, 8080) == "REAL"
         import provider_restoration
         restoration = provider_restoration.Recorder(
             g, EDGE,
@@ -414,7 +414,7 @@ def exercise():
             for field, value in [
                 ("saddr", task["source_ip"]),
                 ("daddr", IP),
-                ("dport", 22),
+                ("dport", 8080),
             ]:
                 assert any(
                     match.get("left", {}).get("payload", {}).get("field") == field
@@ -423,7 +423,7 @@ def exercise():
                 ), owned
             if chain == "prerouting":
                 assert any(
-                    part.get("redirect", {}).get("port") == 12222 for part in expr
+                    part.get("redirect", {}).get("port") == 18080 for part in expr
                 )
                 assert any(
                     match.get("left", {}).get("meta", {}).get("key") == "iifname"
@@ -443,7 +443,7 @@ def exercise():
                 ), limit
                 assert limit["per"] == "second" and limit.get("inv") is True, limit
                 assert any("drop" in part for part in expr), expr
-        assert connect(SOURCE, 22) == "DECOY" and connect(OTHER, 22) == "REAL"
+        assert connect(SOURCE, 8080) == "DECOY" and connect(OTHER, 8080) == "REAL"
         redirect = next(task for task in active if task["action"] == "redirect")
         tracked = ns(
             EDGE,
@@ -456,7 +456,7 @@ def exercise():
             "--orig-dst",
             IP,
             "--dport",
-            "22",
+            "8080",
             "-o",
             "extended",
         ).stdout
@@ -555,13 +555,13 @@ def exercise():
             "--orig-dst",
             IP,
             "--dport",
-            "22",
+            "8080",
             "-o",
             "extended",
             check=False,
         )
         assert "mark=" + str(redirect["ct_mark"]) not in after.stdout
-        assert connect(SOURCE, 22) == "REAL" and foreign() == canary
+        assert connect(SOURCE, 8080) == "REAL" and foreign() == canary
         g.record("provider-release-absence-and-conntrack-readback-foreign-preserved")
         preserved = ns(
             EDGE,
@@ -574,7 +574,7 @@ def exercise():
             "--orig-dst",
             IP,
             "--dport",
-            "22",
+            "8080",
             "-o",
             "extended",
         ).stdout

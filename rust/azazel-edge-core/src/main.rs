@@ -5105,7 +5105,11 @@ mod tests {
         let mut dry = cfg.clone();
         dry.defense_dry_run = true;
         assert!(!enforcement_evidence_due(
-            &maybe_enforce(&web_test_event(3, "203.0.113.61"), &decide_defense(&ev), &dry),
+            &maybe_enforce(
+                &web_test_event(3, "203.0.113.61"),
+                &decide_defense(&ev),
+                &dry
+            ),
             &dry
         ));
         let mut stale = web_test_event(3, "203.0.113.62");
