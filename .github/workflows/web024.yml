@@ -22,6 +22,7 @@ jobs:
           "${run[@]}" --network none "$RUST" python3 -B packaging/nexus-core/nexus_core_package.py --gateway-observation --architecture x86_64 --release-out /work/release
           cd "$RUNNER_TEMP/work/release"
           sha256sum *.release.tar.gz
+          tar -xOzf *.release.tar.gz --wildcards '*.manifest.json' | sha256sum
           tar -tzf *.release.tar.gz | head -12
           tar -xOzf *.release.tar.gz --wildcards '*.manifest.json' | grep 'sha256:' | head -8
           "${run[@]}" --network none "$RUST" cargo test --offline --locked --manifest-path rust/azazel-edge-core/Cargo.toml --target-dir /work/tests

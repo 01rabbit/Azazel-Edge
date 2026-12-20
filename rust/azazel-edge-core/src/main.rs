@@ -3028,7 +3028,7 @@ mod tests {
         let _ = fs::remove_file(&path);
         let _ = fs::remove_file(&log);
         let _listener = UnixListener::bind(&path).expect("bind");
-        let mut cfg = sample_cfg();
+        let mut cfg = cfg_with_redirect_policy();
         cfg.forward_ai = true;
         cfg.forward_log = true;
         cfg.event_stdout = StdoutMode::Off;
@@ -3046,7 +3046,7 @@ mod tests {
                     "timestamp": format!("2026-01-01T00:00:00.{:06}+0000", i),
                     "src_ip": "192.0.2.7",
                     "dest_ip": "192.0.2.1",
-                    "dest_port": 22,
+                    "dest_port": 80,
                     "proto": "TCP",
                     "alert": {"signature_id": 9_300_000 + i as u64, "signature": "wedged", "category": "test", "severity": 1 + (i % 3) as u64},
                 }),
@@ -3149,7 +3149,7 @@ mod tests {
         cfg.redirect_policy_source = "file:config/redirect_policy.yaml".to_string();
         let mut ev = sample_event();
         ev.severity = 2;
-        ev.target_port = 22;
+        ev.target_port = 80;
         ev.technique_ids = vec!["T1046".to_string()];
         let decision = decide_defense(&ev);
         let enforcement = maybe_enforce(&ev, &decision, &cfg);
@@ -4318,7 +4318,7 @@ mod tests {
     fn enforcement_gate_still_blocks_high_impact_redirect() {
         let mut ev = sample_event();
         ev.severity = 2;
-        ev.target_port = 22;
+        ev.target_port = 80;
         let decision = decide_defense(&ev);
         let mut cfg = cfg_with_redirect_policy();
         cfg.defense_enforce = true;
@@ -5151,6 +5151,7 @@ mod tests {
         let dir = test_dir("re01");
         let cfg = executing_cfg(&dir);
         let mut to_mgmt = fresh_event(2, "203.0.113.20");
+        to_mgmt.target_port = 80;
         to_mgmt.dst_ip = "192.0.2.3".to_string();
         let outcome = maybe_enforce_with(
             &to_mgmt,
