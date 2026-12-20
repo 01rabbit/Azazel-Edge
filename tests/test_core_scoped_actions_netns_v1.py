@@ -61,8 +61,8 @@ ADDR = {"atk": "10.91.1.2", "mgr": "10.91.2.2", "srv": "10.91.3.2"}
 EDGE_ADDR = {"atk": "10.91.1.1", "mgr": "10.91.2.1", "srv": "10.91.3.1"}
 SRV_IFACE = f"{TAG}es"
 ATK_IFACE = f"{TAG}ea"  # the Edge side of the attacker's link: redirect ingress
-REAL_PORT = 2200
-DECOY_PORT = 12222
+REAL_PORT = 8080
+DECOY_PORT = 18080
 
 SINK = (
     "import socket,sys,threading,time\n"
