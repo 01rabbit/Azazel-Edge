@@ -1,0 +1,81 @@
+name: R2 Edge post-merge verification
+on:
+  push:
+    branches: ['build/r2-edge-024-b0a7346a']
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      EDGE: b0a7346a8e5696b446107173dc96df9a5812deef
+      MERGE: 5d6e394f1ff1d0f6eb1de983b056594e3c1b6b1c
+      RUST: rust@sha256:09027f873d45b8ecd1dc86f1fa13b7a62b875c961f017a0e331267b350430137
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 5d6e394f1ff1d0f6eb1de983b056594e3c1b6b1c
+          path: edge
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: 01rabbit/Azazel-Nexus
+          ref: 74ffc03222db1f45510cdb57ae167dcc635bca48
+          path: nexus
+          persist-credentials: false
+      - name: Compare approved parent and merged tree, rebuild both
+        run: |
+          set -euo pipefail
+          test "$(git -C edge rev-parse HEAD)" = "$MERGE"
+          test "$(git -C edge rev-parse HEAD^2)" = "$EDGE"
+          test "$(git -C edge rev-parse HEAD^{tree})" = "$(git -C edge rev-parse "$EDGE^{tree}")"
+          git -C edge rev-parse HEAD^{tree}
+          mkdir work signing
+          run=(docker run --rm --cap-drop ALL --user "$(id -u):$(id -g)" -v "$PWD/edge:/edge:ro" -v "$PWD/work:/work" -w /edge -e HOME=/work -e CARGO_HOME=/work/cargo)
+          "${run[@]}" "$RUST" cargo fetch --locked --manifest-path rust/azazel-edge-core/Cargo.toml
+          for rev in "$MERGE" "$EDGE"; do
+            git -C edge checkout --detach "$rev"
+            test -z "$(git -C edge status --porcelain)"
+            "${run[@]}" --network none "$RUST" python3 -B packaging/nexus-core/nexus_core_package.py --gateway-observation --architecture x86_64 --release-out "/work/$rev"
+            cd "work/$rev"
+            sha256sum *.release.tar.gz
+            tar -xzf *.release.tar.gz
+            sha256sum -c *.SHA256SUMS
+            cd ../..
+          done
+          PYTHONPATH=nexus/src:nexus python3 -B - <<'PY'
+          import hashlib, io, os, tarfile
+          from pathlib import Path
+          from tools.check_gateway_handoff import SOURCE, WRAPPER, MANIFEST, PAYLOAD, STEM
+          from azazel_nexus.edge_issuer import manifest_signature_target
+          assert SOURCE == os.environ["EDGE"]
+          def read(rev, suffix):
+              return (Path("work") / rev / (STEM + suffix)).read_bytes()
+          def sha(data):
+              return hashlib.sha256(data).hexdigest()
+          assert sha(read(SOURCE, ".release.tar.gz")) == WRAPPER
+          for suffix, expected in [(".manifest.json", MANIFEST), (".tar.gz", PAYLOAD)]:
+              data = read(SOURCE, suffix)
+              assert data == read(os.environ["MERGE"], suffix)
+              assert sha(data) == expected
+          def notices(rev):
+              with tarfile.open(fileobj=io.BytesIO(read(rev, ".licenses.tar.gz"))) as t:
+                  return {m.name:t.extractfile(m).read().replace(rev.encode(),b"REV") for m in t if m.isfile()}
+          assert notices(SOURCE) == notices(os.environ["MERGE"])
+          out = Path("signing")
+          for suffix in [".manifest.json", ".tar.gz", ".licenses.tar.gz", ".release.tar.gz", ".SHA256SUMS"]:
+              (out / (STEM + suffix)).write_bytes(read(SOURCE, suffix))
+          target = manifest_signature_target(read(SOURCE, ".manifest.json"))
+          (out / (STEM + ".manifest.sign-target.bin")).write_bytes(target)
+          print("Signing target bytes", len(target))
+          PY
+          cd signing
+          sha256sum *
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: edge-024-b0a7346a-unsigned
+          path: signing/
+          retention-days: 30
+          if-no-files-found: error
