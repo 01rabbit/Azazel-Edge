@@ -4190,7 +4190,11 @@ mod tests {
             let mut decision = decide_defense(&ev);
             decision.action = "redirect".into();
             let mut cfg = cfg_with_redirect_policy();
-            cfg.redirect_policy.as_mut().unwrap().prepared_ports.insert(port, 12222);
+            cfg.redirect_policy
+                .as_mut()
+                .unwrap()
+                .prepared_ports
+                .insert(port, 12222);
             let outcome = maybe_enforce(&ev, &decision, &cfg);
             assert_eq!(outcome.selected_action, "notify");
             assert!(!outcome.command_plan.join("\n").contains("redirect"));
@@ -4264,12 +4268,16 @@ mod tests {
         for mapping in ["22: 12222", "80: 22", "80: 8443", "80: 12222"] {
             fs::write(&path, policy.replace("80: 18080", mapping)).unwrap();
             assert_eq!(
-                load_redirect_policy(path.to_str().unwrap()).err().as_deref(),
+                load_redirect_policy(path.to_str().unwrap())
+                    .err()
+                    .as_deref(),
                 Some("non_web_redirect_mapping")
             );
         }
         fs::write(&path, policy).unwrap();
-        assert!(load_redirect_policy(path.to_str().unwrap()).unwrap().is_some());
+        assert!(load_redirect_policy(path.to_str().unwrap())
+            .unwrap()
+            .is_some());
         let _ = fs::remove_dir_all(dir);
     }
 
