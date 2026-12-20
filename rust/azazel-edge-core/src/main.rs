@@ -1663,7 +1663,12 @@ fn resolve_redirect_decision(
                 );
                 return (adjusted, metadata);
             }
-            if let Some(mapped) = policy.prepared_ports.get(&ev.target_port) {
+            // An external legacy policy must never re-enable SSH diversion.
+            if let Some(mapped) = policy
+                .prepared_ports
+                .get(&ev.target_port)
+                .filter(|_| matches!(ev.target_port, 80 | 8080))
+            {
                 metadata["selected_decoy_port"] = json!(mapped);
                 metadata["redirect_mapping_matched"] = json!(true);
                 metadata["fallback_reason"] = json!("prepared_mapping");
@@ -1700,16 +1705,6 @@ fn resolve_redirect_decision(
             (adjusted, metadata)
         }
         None => {
-            if cfg
-                .redirect_policy_source
-                .starts_with("env_honeypot_fallback")
-            {
-                metadata["selected_decoy_port"] = json!(cfg.defense_honeypot_port);
-                metadata["redirect_mapping_matched"] = json!(true);
-                metadata["fallback_reason"] =
-                    json!("no_redirect_policy_file_env_honeypot_fallback");
-                return (decision.clone(), metadata);
-            }
             metadata["unsupported_port_fallback"] = json!("notify");
             metadata["fallback_reason"] = json!("invalid_redirect_policy");
             let mut adjusted = decision.clone();
@@ -4180,23 +4175,19 @@ mod tests {
     }
 
     #[test]
-    fn mapped_ssh_redirect_uses_prepared_port() {
-        let mut ev = sample_event();
-        ev.severity = 2;
-        ev.target_port = 22;
-        let decision = decide_defense(&ev);
-        assert_eq!(decision.action, "redirect");
-        let cfg = cfg_with_redirect_policy();
-        let outcome = maybe_enforce(&ev, &decision, &cfg);
-        assert_eq!(outcome.selected_action, "redirect");
-        assert!(outcome.command_plan.join("\n").contains("to 12222"));
-        assert_eq!(
-            outcome
-                .metadata
-                .get("redirect_mapping_matched")
-                .and_then(|v| v.as_bool()),
-            Some(true)
-        );
+    fn legacy_policy_never_diverts_management() {
+        for port in [22, 443, 8443] {
+            let mut ev = sample_event();
+            ev.severity = 2;
+            ev.target_port = port;
+            let mut decision = decide_defense(&ev);
+            decision.action = "redirect".into();
+            let mut cfg = cfg_with_redirect_policy();
+            cfg.redirect_policy.as_mut().unwrap().prepared_ports.insert(port, 12222);
+            let outcome = maybe_enforce(&ev, &decision, &cfg);
+            assert_eq!(outcome.selected_action, "notify");
+            assert!(!outcome.command_plan.join("\n").contains("redirect"));
+        }
     }
 
     #[test]
@@ -4287,7 +4278,7 @@ mod tests {
     }
 
     #[test]
-    fn missing_redirect_policy_falls_back_to_honeypot_env() {
+    fn missing_redirect_policy_never_uses_honeypot_env() {
         let mut ev = sample_event();
         ev.severity = 2;
         ev.target_port = 2222;
@@ -4297,8 +4288,8 @@ mod tests {
         cfg.redirect_policy_source = "env_honeypot_fallback".to_string();
         cfg.defense_honeypot_port = 2222;
         let outcome = maybe_enforce(&ev, &decision, &cfg);
-        assert_eq!(outcome.selected_action, "redirect");
-        assert!(outcome.command_plan.join("\n").contains("to 2222"));
+        assert_eq!(outcome.selected_action, "notify");
+        assert!(!outcome.command_plan.join("\n").contains("to 2222"));
     }
 
     #[test]
