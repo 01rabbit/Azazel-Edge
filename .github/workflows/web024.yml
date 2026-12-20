@@ -1,0 +1,29 @@
+name: Edge 024 offline review
+on:
+  push:
+    branches: ['review/cprime-web-024']
+permissions:
+  contents: read
+jobs:
+  review:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Offline Rust test and package
+        env:
+          RUST: rust@sha256:09027f873d45b8ecd1dc86f1fa13b7a62b875c961f017a0e331267b350430137
+        run: |
+          set -euo pipefail
+          git grep -lF '0.2.3' -- 'packaging/nexus-core/*' 'contract/*' 'rust/azazel-edge-core/*' | head -30 || true
+          mkdir -p "$RUNNER_TEMP/work"
+          run=(docker run --rm --cap-drop ALL --user "$(id -u):$(id -g)" -v "$PWD:/edge:ro" -v "$RUNNER_TEMP/work:/work" -w /edge -e HOME=/work -e CARGO_HOME=/work/cargo)
+          "${run[@]}" "$RUST" cargo fetch --locked --manifest-path rust/azazel-edge-core/Cargo.toml
+          "${run[@]}" --network none "$RUST" python3 -B packaging/nexus-core/nexus_core_package.py --gateway-observation --architecture x86_64 --release-out /work/release
+          cd "$RUNNER_TEMP/work/release"
+          sha256sum *.release.tar.gz
+          tar -xOzf *.release.tar.gz --wildcards '*.manifest.json' | sha256sum
+          tar -tzf *.release.tar.gz | head -12
+          tar -xOzf *.release.tar.gz --wildcards '*.manifest.json' | grep 'sha256:' | head -8
+          "${run[@]}" --network none "$RUST" cargo test --offline --locked --manifest-path rust/azazel-edge-core/Cargo.toml --target-dir /work/tests

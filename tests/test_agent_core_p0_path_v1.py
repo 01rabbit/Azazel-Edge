@@ -281,8 +281,13 @@ def test_dry_run_computes_the_effective_action(tmp_path, rust_core_bin):
     try:
         # An unprepared port's high-risk fallback is notify (never isolate):
         # no plan, so mode "disabled", and not P0.
-        sids = {core.alert(2, 22): "redirect", core.alert(2, 443): "notify", core.alert(3): "throttle"}
-        assert _wait(lambda: core.logged() == 3)
+        sids = {
+            core.alert(2, 80): "redirect",
+            core.alert(2, 22): "notify",
+            core.alert(2, 443): "notify",
+            core.alert(3): "throttle",
+        }
+        assert _wait(lambda: core.logged() == len(sids))
         for r in _rows(core.log):
             action = sids[r["normalized"]["sid"]]
             assert r["enforcement"]["mode"] == ("disabled" if action == "notify" else "dry_run")

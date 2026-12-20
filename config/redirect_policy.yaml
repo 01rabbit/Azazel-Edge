@@ -1,15 +1,18 @@
+# Edge's enforcing redirect policy for the Edge-directed decoy (ADR-0029,
+# owner Q2). A file for Edge to read; Nexus never asks Edge to redirect.
+# Edge alone decides each redirect, applies it to that source and port only,
+# lets it expire, and refuses without fresh separation evidence. Edge's
+# enforcing unit and its protected flows are Edge's configuration (First
+# Defense, #513), not this file's.
 redirect_policy:
   enabled: true
+  # Alpha review #653 holds SSH diversion. Only web traffic is mapped.
+  # Independent OS containment is a prerequisite. Edge hands the
+  # new connection to the decoy's listener (the decoy has no network).
   prepared_ports:
-    22: 12222
     80: 18080
     8080: 18080
   unsupported_port_action: notify
-  # Only observe, notify or throttle are accepted; the core turns isolate
-  # (or redirect) into notify: the automatic path never isolates.
   high_risk_unsupported_port_action: notify
-  # A redirect is executed only with this boot's decoy separation evidence,
-  # written by the deployment that placed the decoy (see
-  # docs/architecture/scoped-temporary-actions.md), and a reachable decoy.
-  decoy_separation_evidence_path: /run/azazel-edge/decoy-separation.json
+  decoy_separation_evidence_path: /run/azazel-decoy-evidence/decoy-separation.json
   decoy_evidence_max_age_sec: 600

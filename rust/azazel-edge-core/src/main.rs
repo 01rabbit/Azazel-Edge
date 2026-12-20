@@ -218,6 +218,13 @@ fn load_redirect_policy(path: &str) -> Result<Option<RedirectPolicyConfig>, Stri
             path, key
         );
     }
+    if let Some(policy) = &parsed.redirect_policy {
+        for (&source, &target) in &policy.prepared_ports {
+            if !matches!(source, 80 | 8080) || target != 18080 {
+                return Err("non_web_redirect_mapping".to_string());
+            }
+        }
+    }
     Ok(parsed.redirect_policy)
 }
 
@@ -334,7 +341,7 @@ fn load_config() -> Config {
     let (redirect_policy, redirect_policy_source) =
         match load_redirect_policy(&redirect_policy_path) {
             Ok(Some(policy)) => (Some(policy), format!("file:{}", redirect_policy_path)),
-            Ok(None) => (None, "env_honeypot_fallback".to_string()),
+            Ok(None) => (None, "missing_file_notify_fallback".to_string()),
             Err(e) => {
                 eprintln!(
                     "redirect policy load failed, using fail-safe notify fallback: {}",
@@ -1663,7 +1670,12 @@ fn resolve_redirect_decision(
                 );
                 return (adjusted, metadata);
             }
-            if let Some(mapped) = policy.prepared_ports.get(&ev.target_port) {
+            // An external legacy policy must never re-enable SSH diversion.
+            if let Some(mapped) = policy
+                .prepared_ports
+                .get(&ev.target_port)
+                .filter(|_| matches!(ev.target_port, 80 | 8080))
+            {
                 metadata["selected_decoy_port"] = json!(mapped);
                 metadata["redirect_mapping_matched"] = json!(true);
                 metadata["fallback_reason"] = json!("prepared_mapping");
@@ -1700,16 +1712,6 @@ fn resolve_redirect_decision(
             (adjusted, metadata)
         }
         None => {
-            if cfg
-                .redirect_policy_source
-                .starts_with("env_honeypot_fallback")
-            {
-                metadata["selected_decoy_port"] = json!(cfg.defense_honeypot_port);
-                metadata["redirect_mapping_matched"] = json!(true);
-                metadata["fallback_reason"] =
-                    json!("no_redirect_policy_file_env_honeypot_fallback");
-                return (decision.clone(), metadata);
-            }
             metadata["unsupported_port_fallback"] = json!("notify");
             metadata["fallback_reason"] = json!("invalid_redirect_policy");
             let mut adjusted = decision.clone();
@@ -3033,7 +3035,7 @@ mod tests {
         let _ = fs::remove_file(&path);
         let _ = fs::remove_file(&log);
         let _listener = UnixListener::bind(&path).expect("bind");
-        let mut cfg = sample_cfg();
+        let mut cfg = cfg_with_redirect_policy();
         cfg.forward_ai = true;
         cfg.forward_log = true;
         cfg.event_stdout = StdoutMode::Off;
@@ -3051,7 +3053,7 @@ mod tests {
                     "timestamp": format!("2026-01-01T00:00:00.{:06}+0000", i),
                     "src_ip": "192.0.2.7",
                     "dest_ip": "192.0.2.1",
-                    "dest_port": 22,
+                    "dest_port": 80,
                     "proto": "TCP",
                     "alert": {"signature_id": 9_300_000 + i as u64, "signature": "wedged", "category": "test", "severity": 1 + (i % 3) as u64},
                 }),
@@ -3154,7 +3156,7 @@ mod tests {
         cfg.redirect_policy_source = "file:config/redirect_policy.yaml".to_string();
         let mut ev = sample_event();
         ev.severity = 2;
-        ev.target_port = 22;
+        ev.target_port = 80;
         ev.technique_ids = vec!["T1046".to_string()];
         let decision = decide_defense(&ev);
         let enforcement = maybe_enforce(&ev, &decision, &cfg);
@@ -3935,7 +3937,7 @@ mod tests {
             defense_honeypot_port: 2222,
             redirect_policy_path: "config/redirect_policy.yaml".to_string(),
             redirect_policy: None,
-            redirect_policy_source: "env_honeypot_fallback".to_string(),
+            redirect_policy_source: "missing_file_notify_fallback".to_string(),
             decoy_evidence_owner: safety::DecoyEvidenceOwner::Unset,
             decoy_reachability: safety::DecoyReachability::Probe,
         }
@@ -4180,23 +4182,23 @@ mod tests {
     }
 
     #[test]
-    fn mapped_ssh_redirect_uses_prepared_port() {
-        let mut ev = sample_event();
-        ev.severity = 2;
-        ev.target_port = 22;
-        let decision = decide_defense(&ev);
-        assert_eq!(decision.action, "redirect");
-        let cfg = cfg_with_redirect_policy();
-        let outcome = maybe_enforce(&ev, &decision, &cfg);
-        assert_eq!(outcome.selected_action, "redirect");
-        assert!(outcome.command_plan.join("\n").contains("to 12222"));
-        assert_eq!(
-            outcome
-                .metadata
-                .get("redirect_mapping_matched")
-                .and_then(|v| v.as_bool()),
-            Some(true)
-        );
+    fn legacy_policy_never_diverts_management() {
+        for port in [22, 443, 8443] {
+            let mut ev = sample_event();
+            ev.severity = 2;
+            ev.target_port = port;
+            let mut decision = decide_defense(&ev);
+            decision.action = "redirect".into();
+            let mut cfg = cfg_with_redirect_policy();
+            cfg.redirect_policy
+                .as_mut()
+                .unwrap()
+                .prepared_ports
+                .insert(port, 12222);
+            let outcome = maybe_enforce(&ev, &decision, &cfg);
+            assert_eq!(outcome.selected_action, "notify");
+            assert!(!outcome.command_plan.join("\n").contains("redirect"));
+        }
     }
 
     #[test]
@@ -4259,6 +4261,27 @@ mod tests {
     }
 
     #[test]
+    fn external_policy_cannot_retarget_web_or_enable_ssh() {
+        let dir = test_dir("web_only");
+        let path = dir.join("policy.yaml");
+        let policy = include_str!("../../../config/redirect_policy.yaml");
+        for mapping in ["22: 12222", "80: 22", "80: 8443", "80: 12222"] {
+            fs::write(&path, policy.replace("80: 18080", mapping)).unwrap();
+            assert_eq!(
+                load_redirect_policy(path.to_str().unwrap())
+                    .err()
+                    .as_deref(),
+                Some("non_web_redirect_mapping")
+            );
+        }
+        fs::write(&path, policy).unwrap();
+        assert!(load_redirect_policy(path.to_str().unwrap())
+            .unwrap()
+            .is_some());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn invalid_redirect_policy_is_rejected() {
         let parsed = serde_yaml::from_str::<RedirectPolicyRoot>("redirect_policy: [invalid");
         assert!(parsed.is_err());
@@ -4287,18 +4310,18 @@ mod tests {
     }
 
     #[test]
-    fn missing_redirect_policy_falls_back_to_honeypot_env() {
+    fn missing_redirect_policy_never_uses_honeypot_env() {
         let mut ev = sample_event();
         ev.severity = 2;
         ev.target_port = 2222;
         let decision = decide_defense(&ev);
         let mut cfg = sample_cfg();
         cfg.redirect_policy = None;
-        cfg.redirect_policy_source = "env_honeypot_fallback".to_string();
+        cfg.redirect_policy_source = "missing_file_notify_fallback".to_string();
         cfg.defense_honeypot_port = 2222;
         let outcome = maybe_enforce(&ev, &decision, &cfg);
-        assert_eq!(outcome.selected_action, "redirect");
-        assert!(outcome.command_plan.join("\n").contains("to 2222"));
+        assert_eq!(outcome.selected_action, "notify");
+        assert!(!outcome.command_plan.join("\n").contains("to 2222"));
     }
 
     #[test]
@@ -4327,7 +4350,7 @@ mod tests {
     fn enforcement_gate_still_blocks_high_impact_redirect() {
         let mut ev = sample_event();
         ev.severity = 2;
-        ev.target_port = 22;
+        ev.target_port = 80;
         let decision = decide_defense(&ev);
         let mut cfg = cfg_with_redirect_policy();
         cfg.defense_enforce = true;
@@ -4509,7 +4532,7 @@ mod tests {
     fn no_automatic_path_reaches_isolate_whatever_the_level_flag_policy_or_port() {
         let dir = test_dir("noiso");
         let policies: Vec<(Option<RedirectPolicyConfig>, &str)> = vec![
-            (None, "env_honeypot_fallback"),
+            (None, "missing_file_notify_fallback"),
             (None, "invalid_file_notify_fallback:x"),
             (cfg_with_redirect_policy().redirect_policy, "file:x"),
             (
@@ -5160,6 +5183,7 @@ mod tests {
         let dir = test_dir("re01");
         let cfg = executing_cfg(&dir);
         let mut to_mgmt = fresh_event(2, "203.0.113.20");
+        to_mgmt.target_port = 80;
         to_mgmt.dst_ip = "192.0.2.3".to_string();
         let outcome = maybe_enforce_with(
             &to_mgmt,
@@ -5265,7 +5289,7 @@ mod tests {
                 cfg.redirect_policy_source = if policy.is_some() {
                     "file:x".to_string()
                 } else {
-                    "env_honeypot_fallback".to_string()
+                    "missing_file_notify_fallback".to_string()
                 };
                 cfg.redirect_policy = policy;
                 for severity in 0..=6_u8 {
